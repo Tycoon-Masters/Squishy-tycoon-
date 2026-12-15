@@ -1,0 +1,2669 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Die Dinos – 3D Squishy Tycoon</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://unpkg.com/peerjs@1.5.2/dist/peerjs.min.js"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&family=Inter:wght@400;600;800&display=swap" rel="stylesheet">
+    <style>
+        * {
+            box-sizing: border-box;
+            user-select: none;
+            -webkit-user-select: none;
+            -webkit-touch-callout: none;
+        }
+        html, body {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            font-family: 'Fredoka', 'Inter', sans-serif;
+            background: #2b7a78;
+            touch-action: none;
+        }
+        #game-root {
+            position: relative;
+            width: 100%;
+            height: 100%;
+        }
+        canvas {
+            display: block;
+            width: 100%;
+            height: 100%;
+        }
+        .hud-glass {
+            background: rgba(15, 23, 42, 0.78);
+            backdrop-filter: blur(10px);
+            -webkit-backdrop-filter: blur(10px);
+            border: 1.5px solid rgba(255, 255, 255, 0.16);
+            box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
+        }
+        .btn-tactile {
+            transition: transform 0.08s ease, background-color 0.15s ease, box-shadow 0.08s ease;
+            box-shadow: 0 4px 0 rgba(0, 0, 0, 0.35);
+        }
+        .btn-tactile:active, .btn-tactile.is-pressed {
+            transform: translateY(3px);
+            box-shadow: 0 1px 0 rgba(0, 0, 0, 0.35);
+        }
+        .world-pad-label {
+            position: absolute;
+            transform: translate(-50%, -100%);
+            pointer-events: none;
+            z-index: 10;
+            transition: opacity 0.15s ease;
+        }
+        .world-pad-card {
+            background: rgba(15, 23, 42, 0.88);
+            border: 1.5px solid rgba(255, 255, 255, 0.75);
+            border-radius: 12px;
+            padding: 4px 10px;
+            text-align: center;
+            white-space: nowrap;
+            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4);
+        }
+        @keyframes floatCash {
+            0% { transform: translate(-50%, 0) scale(0.85); opacity: 1; }
+            65% { transform: translate(-50%, -44px) scale(1.12); opacity: 1; }
+            100% { transform: translate(-50%, -72px) scale(0.96); opacity: 0; }
+        }
+        .cash-popup {
+            position: absolute;
+            pointer-events: none;
+            font-weight: 800;
+            text-shadow: 0 2px 6px rgba(0, 0, 0, 0.85);
+            animation: floatCash 0.88s ease-out forwards;
+            z-index: 25;
+        }
+        #joystick-base {
+            position: relative;
+            width: 132px;
+            height: 132px;
+            border-radius: 50%;
+            background: radial-gradient(circle, rgba(255,255,255,0.14) 0%, rgba(15,23,42,0.58) 100%);
+            border: 2.5px solid rgba(255, 255, 255, 0.45);
+            box-shadow: 0 8px 24px rgba(0,0,0,0.4);
+            touch-action: none;
+        }
+        #joystick-thumb {
+            position: absolute;
+            width: 54px;
+            height: 54px;
+            border-radius: 50%;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            background: linear-gradient(145deg, #fb923c, #ea580c);
+            border: 2.5px solid #ffffff;
+            box-shadow: 0 4px 10px rgba(0,0,0,0.45);
+            pointer-events: none;
+        }
+        .custom-scroll::-webkit-scrollbar {
+            width: 6px;
+        }
+        .custom-scroll::-webkit-scrollbar-track {
+            background: rgba(15, 23, 42, 0.4);
+            border-radius: 999px;
+        }
+        .custom-scroll::-webkit-scrollbar-thumb {
+            background: rgba(148, 163, 184, 0.45);
+            border-radius: 999px;
+        }
+    </style>
+</head>
+<body>
+<div id="game-root">
+    <!-- 3D Viewport & Welt-Labels -->
+    <div id="canvas-host" class="w-full h-full"></div>
+    <div id="world-labels-layer" class="fixed inset-0 pointer-events-none overflow-hidden"></div>
+
+    <!-- OBEN LINKS: Kompakte Status-Leiste (freie Bildmitte) -->
+    <div class="fixed top-3 left-3 z-30 flex flex-col gap-1.5 pointer-events-none max-w-[62vw]">
+        <div class="hud-glass rounded-2xl px-3.5 py-2 flex items-center gap-3 pointer-events-auto">
+            <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-emerald-400 to-teal-600 flex items-center justify-center text-white text-xl font-extrabold border border-emerald-200/70 shrink-0">
+                $
+            </div>
+            <div class="min-w-0">
+                <div class="flex items-center gap-2">
+                    <span id="hud-cash" class="text-xl sm:text-2xl font-extrabold text-white leading-none truncate">$30</span>
+                    <span id="hud-income-rate" class="text-[11px] font-bold text-emerald-300 bg-emerald-950/80 px-2 py-0.5 rounded-full">+$0/s</span>
+                </div>
+                <div class="flex flex-wrap items-center gap-1.5 mt-1 text-[11px] font-semibold">
+                    <span id="hud-char-badge" class="text-amber-300">🦖 Earl Sinclair</span>
+                    <span class="text-slate-400">•</span>
+                    <span id="hud-stage-badge" class="text-sky-300">Stufe 0/15</span>
+                    <span class="text-slate-400">•</span>
+                    <span id="hud-prestige-badge" class="text-fuchsia-300">⭐ 0</span>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- OBEN RECHTS: Genau 3 kompakte Icon-Buttons -->
+    <div class="fixed top-3 right-3 z-30 flex items-center gap-2 pointer-events-auto">
+        <button id="btn-open-lexicon" class="btn-tactile hud-glass rounded-2xl px-3 py-2.5 text-white text-xs sm:text-sm font-bold flex items-center gap-1.5 hover:bg-slate-800/90 cursor-pointer" title="Squishy-Lexikon & Inventar">
+            <span>🎒</span>
+            <span class="hidden sm:inline">Lexikon</span>
+            <span id="hud-lexicon-count" class="bg-pink-500/90 text-white text-[11px] px-1.5 py-0.2 rounded-full">1/12</span>
+        </button>
+
+        <button id="btn-open-multiplayer" class="btn-tactile hud-glass rounded-2xl px-3 py-2.5 text-white text-xs sm:text-sm font-bold flex items-center gap-1.5 hover:bg-slate-800/90 cursor-pointer" title="Multiplayer, Duell, Gewinnspiel & Trade">
+            <span id="mp-status-dot" class="w-2.5 h-2.5 rounded-full bg-amber-400 inline-block"></span>
+            <span>🌐</span>
+            <span class="hidden sm:inline">Multiplayer</span>
+        </button>
+
+        <button id="btn-open-menu" class="btn-tactile hud-glass rounded-2xl px-3.5 py-2.5 text-white text-xs sm:text-sm font-bold flex items-center gap-1.5 hover:bg-slate-800/90 border-amber-400/50 cursor-pointer" title="Menü, Charaktere & Steuerung">
+            <span>☰</span>
+            <span>Menü</span>
+        </button>
+    </div>
+
+    <!-- DEZENTES BANNER OBEN AM RAND (Für Toast-Hinweise & Eingehende Duell-Anfrage) -->
+    <div id="top-edge-banner" class="fixed top-16 left-1/2 -translate-x-1/2 z-30 pointer-events-none flex flex-col items-center gap-1.5 w-full max-w-md px-3">
+        <div id="toast-pill" class="opacity-0 transition-opacity duration-200 bg-slate-900/95 border border-emerald-400 text-white text-xs sm:text-sm font-bold px-4 py-1.5 rounded-full shadow-lg text-center">
+            Bereit!
+        </div>
+
+        <div id="duel-request-pill" class="hidden pointer-events-auto hud-glass border-amber-400 rounded-2xl px-4 py-2 text-white shadow-xl flex items-center justify-between gap-3 w-full">
+            <div class="text-xs font-bold">
+                <span class="text-amber-300">⚔️ Duell-Anfrage!</span> <span id="duel-request-desc">90s Geld-Sprint</span>
+            </div>
+            <div class="flex items-center gap-1.5 shrink-0">
+                <button id="btn-accept-duel" class="btn-tactile bg-emerald-500 text-slate-950 font-extrabold text-xs px-2.5 py-1 rounded-lg cursor-pointer">Annehmen</button>
+                <button id="btn-decline-duel" class="btn-tactile bg-rose-500 text-white font-extrabold text-xs px-2.5 py-1 rounded-lg cursor-pointer">Ablehnen</button>
+            </div>
+        </div>
+
+        <div id="active-duel-pill" class="hidden hud-glass border-amber-400 rounded-2xl px-4 py-1.5 text-white shadow-xl flex items-center justify-between gap-3 w-full text-xs">
+            <div><span class="text-emerald-300 font-bold">Du:</span> <strong id="duel-my-val">$0</strong></div>
+            <div class="bg-amber-400 text-slate-950 font-extrabold px-2.5 py-0.5 rounded-lg" id="duel-timer-val">01:30</div>
+            <div><span class="text-sky-300 font-bold">Freund:</span> <strong id="duel-friend-val">$0</strong></div>
+        </div>
+    </div>
+
+    <!-- UNTEN MITTE: Schmale, kompakte Aktionsleiste (verdeckt nichts in der Bildmitte!) -->
+    <div id="bottom-action-bar" class="fixed bottom-3 left-1/2 -translate-x-1/2 z-20 pointer-events-auto max-w-[94vw]">
+        <div class="hud-glass rounded-2xl px-3.5 py-2 flex items-center gap-3 text-white">
+            <button id="btn-action-squish" class="btn-tactile bg-gradient-to-r from-amber-400 to-orange-500 text-slate-950 font-extrabold text-xs sm:text-sm px-3.5 py-1.5 rounded-xl flex items-center gap-1.5 cursor-pointer shrink-0">
+                <span>💥 SQUISH</span>
+                <kbd id="hud-target-key" class="bg-slate-950 text-amber-300 px-1.5 py-0.5 rounded text-xs font-extrabold">F</kbd>
+                <span id="hud-squish-gain" class="text-xs font-extrabold">+$3</span>
+            </button>
+
+            <div class="flex flex-col min-w-[74px]">
+                <div class="flex justify-between text-[10px] font-bold text-amber-300">
+                    <span>COMBO</span>
+                    <span id="hud-combo-mult">x1</span>
+                </div>
+                <div class="w-full h-2 bg-slate-800 rounded-full overflow-hidden mt-0.5">
+                    <div id="hud-combo-bar" class="h-full bg-gradient-to-r from-amber-400 to-pink-500 w-0 transition-all duration-75"></div>
+                </div>
+            </div>
+
+            <div class="hidden sm:flex items-center gap-1.5 text-xs font-bold text-fuchsia-300 border-l border-white/15 pl-3 shrink-0">
+                <span>🎰</span>
+                <span id="hud-raffle-clock">05:00</span>
+            </div>
+        </div>
+    </div>
+
+    <!-- MOBIL-STEUERUNG (Nur aktiv, wenn im Menü auf Mobil umgeschaltet) -->
+    <div id="mobile-touch-layer" class="hidden fixed inset-0 pointer-events-none z-20">
+        <div class="absolute bottom-5 left-5 pointer-events-auto flex flex-col items-center gap-1">
+            <div id="joystick-base">
+                <div id="joystick-thumb"></div>
+            </div>
+        </div>
+
+        <div class="absolute bottom-5 right-5 pointer-events-auto flex flex-col items-end gap-2.5">
+            <button id="btn-touch-squish" class="btn-tactile w-20 h-20 rounded-full bg-gradient-to-b from-amber-300 to-orange-500 border-2 border-white text-slate-950 font-extrabold flex flex-col items-center justify-center shadow-xl">
+                <span class="text-xl leading-none">💥</span>
+                <span class="text-[11px] mt-0.5">SQUISH</span>
+                <span id="touch-squish-gain" class="text-[10px] bg-white/80 px-1.5 rounded-full">+$3</span>
+            </button>
+            <button id="btn-touch-jump" class="btn-tactile w-24 h-16 rounded-2xl bg-gradient-to-b from-sky-400 to-blue-600 border-2 border-white text-white font-extrabold flex flex-col items-center justify-center shadow-xl">
+                <span class="text-lg leading-none">⬆️</span>
+                <span class="text-xs">SPRUNG</span>
+            </button>
+        </div>
+    </div>
+
+    <!-- MODAL 1: HAUPT- & EINSTELLUNGSMENÜ (Charakterwechsel, PC/Mobil-Steuerung, Grafik, Sound) -->
+    <div id="modal-menu" class="hidden fixed inset-0 bg-slate-950/75 backdrop-blur-sm z-50 flex items-center justify-center p-3 sm:p-4">
+        <div class="bg-slate-900 border-2 border-amber-400/80 rounded-3xl max-w-2xl w-full max-h-[90vh] flex flex-col text-white shadow-2xl overflow-hidden">
+            <div class="px-5 py-4 border-b border-slate-800 flex items-center justify-between">
+                <div class="flex items-center gap-2.5">
+                    <span class="text-2xl">🦖</span>
+                    <div>
+                        <h2 class="text-lg sm:text-xl font-extrabold text-amber-300 leading-tight">Menü & Sinclair-Familie</h2>
+                        <p class="text-xs text-slate-400">Charakter wechseln, Steuerung & Grafik anpassen</p>
+                    </div>
+                </div>
+                <button id="btn-close-menu" class="w-9 h-9 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white text-xl font-bold cursor-pointer">&times;</button>
+            </div>
+
+            <div class="p-5 overflow-y-auto custom-scroll space-y-5">
+                <!-- Charakter-Auswahl -->
+                <div>
+                    <div class="text-xs uppercase tracking-wider font-extrabold text-amber-300 mb-2.5">1. Sinclair-Charakter live wählen</div>
+                    <div id="character-grid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5"></div>
+                </div>
+
+                <!-- Steuerung & Einstellungen -->
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div class="bg-slate-800/80 border border-slate-700 rounded-2xl p-3.5">
+                        <div class="text-xs uppercase font-extrabold text-sky-300 mb-2">2. Steuerung (PC / Mobil)</div>
+                        <div class="flex gap-2">
+                            <button id="btn-set-pc" class="btn-tactile flex-1 py-2 px-3 rounded-xl font-bold text-xs border cursor-pointer bg-sky-500 text-slate-950 border-white">
+                                🖥️ PC-Steuerung
+                            </button>
+                            <button id="btn-set-mobile" class="btn-tactile flex-1 py-2 px-3 rounded-xl font-bold text-xs border cursor-pointer bg-slate-700 text-slate-200 border-slate-600">
+                                📱 Mobil-Joystick
+                            </button>
+                        </div>
+                        <p class="text-[11px] text-slate-400 mt-2 leading-relaxed">
+                            PC: <strong>WASD</strong> / Pfeile laufen, <strong>Leertaste</strong> springen, <strong>Ziel-Taste</strong> für Plus, Maus ziehen dreht Kamera.
+                        </p>
+                    </div>
+
+                    <div class="bg-slate-800/80 border border-slate-700 rounded-2xl p-3.5 space-y-2.5">
+                        <div class="text-xs uppercase font-extrabold text-emerald-300">3. Grafik & Audio</div>
+                        <div class="flex items-center justify-between">
+                            <span class="text-xs font-semibold text-slate-200">Grafikqualität & Schatten</span>
+                            <select id="select-gfx-quality" class="bg-slate-950 border border-slate-600 rounded-lg px-2.5 py-1 text-xs font-bold text-amber-300">
+                                <option value="high" selected>Hoch (Weiche Schatten)</option>
+                                <option value="medium">Mittel (Ausgewogen)</option>
+                                <option value="low">Performance (Flüssig)</option>
+                            </select>
+                        </div>
+                        <div class="flex items-center justify-between">
+                            <span class="text-xs font-semibold text-slate-200">Soundeffekte (WebAudio)</span>
+                            <button id="btn-toggle-sound" class="btn-tactile bg-emerald-500 text-slate-950 font-extrabold text-xs px-3 py-1 rounded-lg cursor-pointer">
+                                🔊 An
+                            </button>
+                        </div>
+                        <div class="flex items-center justify-between">
+                            <span class="text-xs font-semibold text-slate-200">Kamera zurücksetzen</span>
+                            <button id="btn-reset-cam" class="btn-tactile bg-slate-700 text-white font-bold text-xs px-3 py-1 rounded-lg cursor-pointer">
+                                🎯 Zentrieren
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="px-5 py-3 bg-slate-950/60 border-t border-slate-800 flex justify-end">
+                <button id="btn-resume-game" class="btn-tactile bg-gradient-to-r from-emerald-400 to-teal-500 text-slate-950 font-extrabold text-sm px-6 py-2 rounded-xl cursor-pointer">
+                    ▶️ Weiterspielen
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- MODAL 2: MULTIPLAYER, BEITRETEN, 1v1 DUELL, 5-MIN GEWINNSPIEL & TRADING -->
+    <div id="modal-multiplayer" class="hidden fixed inset-0 bg-slate-950/75 backdrop-blur-sm z-50 flex items-center justify-center p-3 sm:p-4">
+        <div class="bg-slate-900 border-2 border-sky-400/80 rounded-3xl max-w-2xl w-full max-h-[90vh] flex flex-col text-white shadow-2xl overflow-hidden">
+            <div class="px-5 py-4 border-b border-slate-800 flex items-center justify-between">
+                <div class="flex items-center gap-2.5">
+                    <span class="text-2xl">🌐</span>
+                    <div>
+                        <h2 class="text-lg sm:text-xl font-extrabold text-sky-300 leading-tight">Online-Arena, Duell & Trading</h2>
+                        <p id="mp-connection-status" class="text-xs text-slate-400">Status: Bereit zum Verbinden</p>
+                    </div>
+                </div>
+                <button id="btn-close-multiplayer" class="w-9 h-9 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white text-xl font-bold cursor-pointer">&times;</button>
+            </div>
+
+            <!-- Tabs -->
+            <div class="px-5 pt-3 flex gap-2 border-b border-slate-800 pb-3 text-xs font-extrabold">
+                <button data-mp-tab="connect" class="mp-tab-btn bg-sky-500 text-slate-950 px-3 py-1.5 rounded-xl cursor-pointer">🔗 Raum & Beitreten</button>
+                <button data-mp-tab="duel" class="mp-tab-btn bg-slate-800 text-slate-300 px-3 py-1.5 rounded-xl cursor-pointer">⚔️ Duell & Gewinnspiel</button>
+                <button data-mp-tab="trade" class="mp-tab-btn bg-slate-800 text-slate-300 px-3 py-1.5 rounded-xl cursor-pointer">🔄 Squishy-Trade</button>
+            </div>
+
+            <div class="p-5 overflow-y-auto custom-scroll space-y-4">
+                <!-- TAB 1: VERBINDEN & BEITRETEN -->
+                <div id="mp-tab-connect" class="space-y-4">
+                    <div class="bg-slate-800/80 border border-slate-700 rounded-2xl p-4">
+                        <div class="text-xs uppercase font-extrabold text-amber-300 mb-1.5">Dein Raum-Code & Direkt-Link</div>
+                        <div class="flex flex-wrap gap-2">
+                            <input id="input-my-code" type="text" readonly value="DINO-..." class="flex-1 min-w-[140px] bg-slate-950 border border-slate-600 rounded-xl px-3 py-2 text-amber-300 font-extrabold tracking-wider text-sm">
+                            <button id="btn-copy-code" class="btn-tactile bg-amber-400 text-slate-950 font-extrabold text-xs px-3.5 py-2 rounded-xl cursor-pointer">📋 Code</button>
+                            <button id="btn-copy-link" class="btn-tactile bg-sky-400 text-slate-950 font-extrabold text-xs px-3.5 py-2 rounded-xl cursor-pointer">🔗 Einladungs-Link</button>
+                        </div>
+                        <p class="text-[11px] text-slate-400 mt-2">
+                            Schicke deinem Freund den Code oder den Direkt-Link (<code class="text-sky-300">?join=DINO-...</code>) – er erscheint rechts auf der blauen Tycoon-Fläche!
+                        </p>
+                    </div>
+
+                    <div class="bg-slate-800/80 border border-slate-700 rounded-2xl p-4">
+                        <div class="text-xs uppercase font-extrabold text-emerald-300 mb-1.5">Freund beitreten</div>
+                        <div class="flex gap-2">
+                            <input id="input-join-code" type="text" placeholder="z.B. DINO-4821" class="flex-1 bg-slate-950 border border-slate-600 rounded-xl px-3 py-2 text-white font-extrabold uppercase text-sm">
+                            <button id="btn-join-room" class="btn-tactile bg-emerald-500 text-slate-950 font-extrabold text-xs px-4 py-2 rounded-xl cursor-pointer">🚀 Beitreten</button>
+                        </div>
+                    </div>
+
+                    <div class="bg-slate-800/60 border border-slate-700/80 rounded-2xl p-3.5 flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                            <div class="text-xs font-extrabold text-pink-300">🤖 Solo-Test / Demo-Freund aktivieren</div>
+                            <div class="text-[11px] text-slate-400">Spawnt einen interaktiven Freund auf der rechten Fläche zum Testen von Duell & Trade.</div>
+                        </div>
+                        <button id="btn-toggle-bot" class="btn-tactile bg-pink-500 text-white font-extrabold text-xs px-3.5 py-2 rounded-xl cursor-pointer">
+                            Demo-Freund starten
+                        </button>
+                    </div>
+                </div>
+
+                <!-- TAB 2: DUELL & 5-MINUTEN GEWINNSPIEL -->
+                <div id="mp-tab-duel" class="hidden space-y-4">
+                    <div class="bg-gradient-to-r from-fuchsia-950/90 to-indigo-950/90 border border-fuchsia-400/70 rounded-2xl p-4">
+                        <div class="flex items-center justify-between mb-1.5">
+                            <span class="text-xs font-extrabold uppercase text-fuchsia-300">🎰 5-Minuten Live-Gewinnspiel</span>
+                            <span id="modal-raffle-clock" class="bg-fuchsia-600 text-white font-extrabold text-sm px-2.5 py-0.5 rounded-lg">05:00</span>
+                        </div>
+                        <p class="text-xs text-slate-200 mb-3">
+                            Alle 5 Minuten wird unter allen Teilnehmern der exklusive <strong class="text-amber-300">Legendäre Gold-Megalosaurus Squishy</strong> verlost! Deine Lose: <strong id="modal-raffle-tickets" class="text-amber-300">1</strong>.
+                        </p>
+                        <button id="btn-enter-raffle" class="btn-tactile w-full py-2.5 rounded-xl bg-fuchsia-500 text-white font-extrabold text-xs sm:text-sm cursor-pointer">
+                            🎟️ Kostenlos für die nächste Ziehung eintragen (+1 Los)
+                        </button>
+                    </div>
+
+                    <div class="bg-slate-800/80 border border-slate-700 rounded-2xl p-4 space-y-3">
+                        <div class="text-xs font-extrabold uppercase text-amber-300">⚔️ 1v1 Duell gegen Freund starten</div>
+                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                            <button id="btn-start-duel-cash" class="btn-tactile py-2.5 px-3 rounded-xl bg-gradient-to-r from-amber-400 to-orange-500 text-slate-950 font-extrabold text-xs cursor-pointer">
+                                💰 90s Geld-Sprint (Ziel: +$600)
+                            </button>
+                            <button id="btn-start-duel-squish" class="btn-tactile py-2.5 px-3 rounded-xl bg-gradient-to-r from-sky-400 to-indigo-500 text-white font-extrabold text-xs cursor-pointer">
+                                💥 25-Squish-Knet-Rennen
+                            </button>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- TAB 3: SQUISHY TRADING -->
+                <div id="mp-tab-trade" class="hidden space-y-3">
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div class="bg-slate-800/80 border border-slate-700 rounded-2xl p-3">
+                            <div class="text-xs font-extrabold text-emerald-300 mb-2">🎒 Dein Squishy auswählen</div>
+                            <div id="trade-my-list" class="space-y-1.5 max-h-44 overflow-y-auto custom-scroll pr-1"></div>
+                        </div>
+                        <div class="bg-slate-800/80 border border-slate-700 rounded-2xl p-3 flex flex-col justify-between">
+                            <div class="space-y-2 text-xs">
+                                <div class="text-xs font-extrabold text-sky-300">🤝 Aktueller Tausch-Status</div>
+                                <div class="bg-slate-950/80 border border-slate-700 rounded-xl p-2">
+                                    <span class="text-slate-400">Dein Angebot:</span>
+                                    <div id="trade-my-offer-label" class="font-bold text-amber-300 mt-0.5">Nichts ausgewählt</div>
+                                </div>
+                                <div class="bg-slate-950/80 border border-slate-700 rounded-xl p-2">
+                                    <span class="text-slate-400">Angebot vom Freund:</span>
+                                    <div id="trade-friend-offer-label" class="font-bold text-pink-300 mt-0.5">Kein offenes Angebot</div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="flex flex-wrap gap-2">
+                        <button id="btn-send-trade" class="btn-tactile flex-1 py-2.5 rounded-xl bg-pink-500 text-white font-extrabold text-xs cursor-pointer">📤 Angebot senden</button>
+                        <button id="btn-confirm-trade" class="btn-tactile flex-1 py-2.5 rounded-xl bg-emerald-400 text-slate-950 font-extrabold text-xs cursor-pointer">✅ Trade bestätigen</button>
+                        <button id="btn-cancel-trade" class="btn-tactile py-2.5 px-3.5 rounded-xl bg-rose-500 text-white font-extrabold text-xs cursor-pointer">❌ Ablehnen</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- MODAL 3: SQUISHY-LEXIKON & INVENTAR (12 Arten) -->
+    <div id="modal-lexicon" class="hidden fixed inset-0 bg-slate-950/75 backdrop-blur-sm z-50 flex items-center justify-center p-3 sm:p-4">
+        <div class="bg-slate-900 border-2 border-pink-400/80 rounded-3xl max-w-2xl w-full max-h-[90vh] flex flex-col text-white shadow-2xl overflow-hidden">
+            <div class="px-5 py-4 border-b border-slate-800 flex items-center justify-between">
+                <div class="flex items-center gap-2.5">
+                    <span class="text-2xl">🎒</span>
+                    <div>
+                        <h2 class="text-lg sm:text-xl font-extrabold text-pink-300 leading-tight">Squishy-Lexikon & Sammlung</h2>
+                        <p class="text-xs text-slate-400">Alle 12 Pangaea-Squishies entdecken, sammeln & im Trade nutzen</p>
+                    </div>
+                </div>
+                <button id="btn-close-lexicon" class="w-9 h-9 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white text-xl font-bold cursor-pointer">&times;</button>
+            </div>
+            <div id="lexicon-grid" class="p-5 overflow-y-auto custom-scroll grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5"></div>
+        </div>
+    </div>
+</div>
+
+<script>
+(() => {
+    'use strict';
+
+    // =========================================================================
+    // 1. CHARAKTER-DEFINITIONEN & SQUISHY-LEXIKON (12 ARTEN)
+    // =========================================================================
+    const CHARACTERS = {
+        earl: {
+            id: 'earl',
+            name: 'Earl Sinclair',
+            badge: '🦖 Earl Sinclair',
+            role: 'Familienoberhaupt & Baumschubser',
+            bonusText: '+25% Squish-Kraft',
+            squishMult: 1.25,
+            passiveMult: 1.0,
+            speedMult: 1.0,
+            jumpMult: 1.0,
+            rareBonus: 0,
+            comboMult: 1.0,
+            raffleLuck: 0
+        },
+        fran: {
+            id: 'fran',
+            name: 'Fran Sinclair',
+            badge: '🦕 Fran Sinclair',
+            role: 'Herz der Sinclair-Familie',
+            bonusText: '+25% Förderband-Einkommen',
+            squishMult: 1.0,
+            passiveMult: 1.25,
+            speedMult: 1.02,
+            jumpMult: 1.0,
+            rareBonus: 0.03,
+            comboMult: 1.0,
+            raffleLuck: 0.05
+        },
+        robbie: {
+            id: 'robbie',
+            name: 'Robbie Sinclair',
+            badge: '🎸 Robbie Sinclair',
+            role: 'Rebellischer Teenager',
+            bonusText: '+30% Tempo & Sprungkraft',
+            squishMult: 1.05,
+            passiveMult: 1.0,
+            speedMult: 1.30,
+            jumpMult: 1.22,
+            rareBonus: 0.02,
+            comboMult: 1.15,
+            raffleLuck: 0
+        },
+        charlene: {
+            id: 'charlene',
+            name: 'Charlene Sinclair',
+            badge: '🎀 Charlene Sinclair',
+            role: 'Trendsetterin von Pangaea',
+            bonusText: '+25% Chance auf seltene Squishies',
+            squishMult: 1.05,
+            passiveMult: 1.05,
+            speedMult: 1.08,
+            jumpMult: 1.05,
+            rareBonus: 0.25,
+            comboMult: 1.0,
+            raffleLuck: 0.1
+        },
+        baby: {
+            id: 'baby',
+            name: 'Baby Sinclair',
+            badge: '🍳 Baby ("Nicht die Mama!")',
+            role: 'Bratpfannen-Champion',
+            bonusText: '2x Combo-Tempo & +50% Gewinnspiel',
+            squishMult: 1.15,
+            passiveMult: 1.0,
+            speedMult: 1.12,
+            jumpMult: 1.1,
+            rareBonus: 0.08,
+            comboMult: 2.0,
+            raffleLuck: 0.5
+        }
+    };
+
+    const SQUISHY_CATALOG = [
+        { id: 'classic', name: 'Klassik-Kugel', rarity: 'Gewöhnlich', color: '#ff69b4', bonus: '+$2', desc: 'Weicher pinker Urzeit-Squishy.' },
+        { id: 'dino_egg', name: 'Dino-Ei', rarity: 'Gewöhnlich', color: '#fef08a', bonus: '+$3', desc: 'Gesprenkeltes Frühstücksei.' },
+        { id: 'fern_leaf', name: 'Pangaea-Farn', rarity: 'Gewöhnlich', color: '#4ade80', bonus: '+$4', desc: 'Frisch gepresster Urwald-Squishy.' },
+        { id: 'burger', name: 'Burger-Squishy', rarity: 'Selten', color: '#f59e0b', bonus: '+$6', desc: 'Saftiger Dino-Burger mit Sesam.' },
+        { id: 'pan_special', name: 'Bratpfannen-Spezial', rarity: 'Selten', color: '#94a3b8', bonus: '+$8', desc: 'Mit Schwung flachgeklopft!' },
+        { id: 'berry_glaze', name: 'Beeren-Glasur', rarity: 'Selten', color: '#c084fc', bonus: '+$10', desc: 'Glänzender Clearcoat-Überzug.' },
+        { id: 'volcano', name: 'Vulkan-Lava', rarity: 'Episch', color: '#f97316', bonus: '+$15', desc: 'Glühend warm aus dem Krater.' },
+        { id: 'unicorn', name: 'Regenbogen-Einhorn', rarity: 'Episch', color: '#38bdf8', bonus: '+$20', desc: 'Schillert in allen Farben.' },
+        { id: 'crystal', name: 'Diamant-Kristall', rarity: 'Episch', color: '#22d3ee', bonus: '+$28', desc: 'Funkelnder Edelstein-Squishy.' },
+        { id: 'duel_trophy', name: 'Champion-Trophäe', rarity: 'Legendär', color: '#fbbf24', bonus: '+$35', desc: 'Belohnung für 1v1 Duell-Sieger.' },
+        { id: 'prestige_star', name: 'Sternen-Monolith', rarity: 'Prestige', color: '#e879f9', bonus: '+$50', desc: 'Aus dem Prestige-Portal erschaffen.' },
+        { id: 'gold_mega', name: 'Gold-Megalosaurus', rarity: 'Legendär', color: '#eab308', bonus: '+$65', desc: 'Hauptpreis im 5-Minuten-Gewinnspiel!' }
+    ];
+
+    // =========================================================================
+    // 2. SPIELZUSTAND & INPUT
+    // =========================================================================
+    const TARGET_KEYS = ['F', 'R', 'E', 'Q', 'G', 'H'];
+
+    const State = {
+        cash: 30,
+        totalEarned: 30,
+        incomePerSec: 0,
+        prestigeStars: 0,
+        characterId: 'earl',
+        baseSquishPower: 2,
+        comboMeter: 0,
+        comboMult: 1,
+        targetKey: 'F',
+        collectedPool: 0,
+        autoCollect: false,
+        conveyorSpeed: 4.6,
+        dropperCount: 1,
+        valueMultiplier: 1,
+        secondLineActive: false,
+        babyAssistantActive: false,
+        rainbowReactorActive: false,
+        wesaysoHqActive: false,
+        unlockedStages: 0,
+        isMobileMode: false,
+        soundEnabled: true,
+        myPlotX: -22,
+        friendPlotX: 22,
+        friendConnected: false,
+        botActive: false,
+        friendCharacterId: 'robbie',
+        friendUnlockedStages: 0,
+        raffleEntered: false,
+        raffleTickets: 1,
+        duel: {
+            active: false,
+            mode: 'cash', // 'cash' oder 'squish'
+            startCash: 0,
+            mySquishes: 0,
+            friendScore: 0,
+            target: 600,
+            timeLeft: 90
+        },
+        inventoryCounts: { classic: 1 },
+        selectedTradeId: null,
+        friendTradeId: null
+    };
+
+    const Input = {
+        keys: {},
+        joyX: 0,
+        joyY: 0,
+        draggingCam: false,
+        lastX: 0,
+        lastY: 0,
+        camYaw: 0,
+        camPitch: 0.44
+    };
+
+    // =========================================================================
+    // 3. WEB AUDIO SYNTHESIZER
+    // =========================================================================
+    const SFX = {
+        ctx: null,
+        unlock() {
+            try {
+                if (!this.ctx) {
+                    const AC = window.AudioContext || window.webkitAudioContext;
+                    if (AC) this.ctx = new AC();
+                }
+                if (this.ctx && this.ctx.state === 'suspended') {
+                    this.ctx.resume().catch(() => {});
+                }
+            } catch (_) {}
+        },
+        tone(freqStart, freqEnd, duration, type = 'sine', vol = 0.16, delay = 0) {
+            if (!State.soundEnabled) return;
+            this.unlock();
+            if (!this.ctx) return;
+            try {
+                const t0 = this.ctx.currentTime + delay;
+                const osc = this.ctx.createOscillator();
+                const gain = this.ctx.createGain();
+                osc.type = type;
+                osc.frequency.setValueAtTime(freqStart, t0);
+                osc.frequency.exponentialRampToValueAtTime(Math.max(40, freqEnd), t0 + duration);
+                gain.gain.setValueAtTime(0.001, t0);
+                gain.gain.linearRampToValueAtTime(vol, t0 + 0.015);
+                gain.gain.exponentialRampToValueAtTime(0.001, t0 + duration);
+                osc.connect(gain);
+                gain.connect(this.ctx.destination);
+                osc.start(t0);
+                osc.stop(t0 + duration + 0.02);
+            } catch (_) {}
+        },
+        squish(mult = 1) {
+            const f = 190 + Math.min(240, mult * 28);
+            this.tone(f, f * 1.95, 0.14, 'sine', 0.18);
+            if (State.characterId === 'baby') {
+                this.tone(520, 140, 0.09, 'triangle', 0.2, 0.02); // Bratpfannen-Klong!
+            }
+        },
+        jump() {
+            this.tone(175, 430, 0.15, 'triangle', 0.15);
+        },
+        cash() {
+            this.tone(620, 620, 0.12, 'sine', 0.14, 0);
+            this.tone(930, 930, 0.16, 'sine', 0.14, 0.06);
+        },
+        buy() {
+            [440, 554, 659, 880].forEach((f, i) => this.tone(f, f * 1.02, 0.14, 'triangle', 0.15, i * 0.055));
+        }
+    };
+
+    // =========================================================================
+    // 4. THREE.JS SZENE, BELEUCHTUNG & PANGAEA-KULISSE
+    // =========================================================================
+    const canvasHost = document.getElementById('canvas-host');
+    const worldLabelsLayer = document.getElementById('world-labels-layer');
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x87ceeb);
+    scene.fog = new THREE.FogExp2(0xbbe6f8, 0.0038);
+
+    const camera = new THREE.PerspectiveCamera(54, window.innerWidth / window.innerHeight, 0.1, 500);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.08;
+    renderer.outputEncoding = THREE.sRGBEncoding;
+    canvasHost.appendChild(renderer.domElement);
+
+    const hemiLight = new THREE.HemisphereLight(0xe0f2fe, 0x2d6a4f, 0.88);
+    hemiLight.position.set(0, 65, 0);
+    scene.add(hemiLight);
+
+    const sunLight = new THREE.DirectionalLight(0xfff3db, 1.22);
+    sunLight.position.set(34, 56, 38);
+    sunLight.castShadow = true;
+    sunLight.shadow.mapSize.width = 2048;
+    sunLight.shadow.mapSize.height = 2048;
+    sunLight.shadow.bias = -0.0004;
+    sunLight.shadow.camera.near = 5;
+    sunLight.shadow.camera.far = 165;
+    const sBound = 56;
+    sunLight.shadow.camera.left = -sBound;
+    sunLight.shadow.camera.right = sBound;
+    sunLight.shadow.camera.top = sBound;
+    sunLight.shadow.camera.bottom = -sBound;
+    scene.add(sunLight);
+
+    const rimLight = new THREE.DirectionalLight(0x93c5fd, 0.36);
+    rimLight.position.set(-36, 26, -40);
+    scene.add(rimLight);
+
+    // Prozedurale Texturen
+    function makePlaidTexture() {
+        const c = document.createElement('canvas');
+        c.width = 256;
+        c.height = 256;
+        const g = c.getContext('2d');
+        g.fillStyle = '#a81c1c';
+        g.fillRect(0, 0, 256, 256);
+        g.fillStyle = 'rgba(18, 22, 30, 0.78)';
+        for (let i = 0; i < 256; i += 64) {
+            g.fillRect(i, 0, 28, 256);
+            g.fillRect(0, i, 256, 28);
+        }
+        g.fillStyle = 'rgba(115, 20, 20, 0.52)';
+        for (let i = 28; i < 256; i += 64) {
+            g.fillRect(i, 0, 14, 256);
+            g.fillRect(0, i, 256, 14);
+        }
+        const tex = new THREE.CanvasTexture(c);
+        tex.wrapS = THREE.RepeatWrapping;
+        tex.wrapT = THREE.RepeatWrapping;
+        tex.repeat.set(2, 2);
+        tex.encoding = THREE.sRGBEncoding;
+        return tex;
+    }
+
+    function makeConveyorTexture() {
+        const c = document.createElement('canvas');
+        c.width = 256;
+        c.height = 256;
+        const g = c.getContext('2d');
+        g.fillStyle = '#263244';
+        g.fillRect(0, 0, 256, 256);
+        for (let y = 0; y < 256; y += 32) {
+            g.fillStyle = '#3b4a63';
+            g.fillRect(0, y, 256, 14);
+            g.fillStyle = '#f59e0b';
+            g.fillRect(10, y + 3, 14, 8);
+            g.fillRect(232, y + 3, 14, 8);
+        }
+        const tex = new THREE.CanvasTexture(c);
+        tex.wrapS = THREE.RepeatWrapping;
+        tex.wrapT = THREE.RepeatWrapping;
+        tex.repeat.set(1, 6);
+        tex.encoding = THREE.sRGBEncoding;
+        return tex;
+    }
+
+    function makeMeadowTexture() {
+        const c = document.createElement('canvas');
+        c.width = 256;
+        c.height = 256;
+        const g = c.getContext('2d');
+        g.fillStyle = '#349b56';
+        g.fillRect(0, 0, 256, 256);
+        g.fillStyle = 'rgba(255,255,255,0.04)';
+        for (let y = 0; y < 256; y += 32) {
+            for (let x = 0; x < 256; x += 32) {
+                if (((x + y) / 32) % 2 === 0) g.fillRect(x, y, 32, 32);
+            }
+        }
+        const tex = new THREE.CanvasTexture(c);
+        tex.wrapS = THREE.RepeatWrapping;
+        tex.wrapT = THREE.RepeatWrapping;
+        tex.repeat.set(32, 32);
+        tex.encoding = THREE.sRGBEncoding;
+        return tex;
+    }
+
+    const plaidTex = makePlaidTexture();
+    const conveyorTex = makeConveyorTexture();
+    const meadowTex = makeMeadowTexture();
+
+    const worldGroup = new THREE.Group();
+    scene.add(worldGroup);
+
+    // Pangaea-Wiese & Dekoration (Palmen, Farne, Vulkan-Silhouette im Hintergrund)
+    const groundMesh = new THREE.Mesh(
+        new THREE.BoxGeometry(220, 2, 220),
+        new THREE.MeshStandardMaterial({ map: meadowTex, roughness: 0.88, metalness: 0.02 })
+    );
+    groundMesh.position.y = -1.2;
+    groundMesh.receiveShadow = true;
+    worldGroup.add(groundMesh);
+
+    function buildPangaeaScenery() {
+        // Vulkan-Silhouette im Hintergrund
+        const volcanoGroup = new THREE.Group();
+        volcanoGroup.position.set(0, -0.2, -78);
+        const mountain = new THREE.Mesh(
+            new THREE.ConeGeometry(26, 30, 24),
+            new THREE.MeshStandardMaterial({ color: 0x4b5563, roughness: 0.92 })
+        );
+        mountain.position.y = 14;
+        volcanoGroup.add(mountain);
+
+        const lavaRim = new THREE.Mesh(
+            new THREE.CylinderGeometry(5.2, 6.4, 2.2, 18),
+            new THREE.MeshStandardMaterial({ color: 0xf97316, emissive: 0xea580c, emissiveIntensity: 0.65, roughness: 0.4 })
+        );
+        lavaRim.position.y = 28.2;
+        volcanoGroup.add(lavaRim);
+        worldGroup.add(volcanoGroup);
+
+        // Urzeit-Palmen & Farne rund um die Fabriken
+        const trunkMat = new THREE.MeshStandardMaterial({ color: 0x78350f, roughness: 0.9 });
+        const leafMat = new THREE.MeshStandardMaterial({ color: 0x15803d, roughness: 0.72 });
+        const fernMat = new THREE.MeshStandardMaterial({ color: 0x22c55e, roughness: 0.75 });
+
+        const palmSpots = [
+            [-44, -22], [-46, 8], [-42, 26], [44, -22], [46, 8], [42, 26], [-12, -32], [12, -32]
+        ];
+        palmSpots.forEach(([px, pz]) => {
+            const palm = new THREE.Group();
+            palm.position.set(px, 0, pz);
+            const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.68, 7.5, 10), trunkMat);
+            trunk.position.y = 3.6;
+            trunk.castShadow = true;
+            palm.add(trunk);
+
+            for (let a = 0; a < 5; a++) {
+                const frond = new THREE.Mesh(new THREE.ConeGeometry(1.4, 4.2, 6), leafMat);
+                frond.position.y = 7.3;
+                frond.rotation.z = Math.PI * 0.36;
+                frond.rotation.y = (a / 5) * Math.PI * 2;
+                frond.castShadow = true;
+                palm.add(frond);
+            }
+            worldGroup.add(palm);
+        });
+
+        for (let i = 0; i < 18; i++) {
+            const angle = (i / 18) * Math.PI * 2;
+            const dist = 42 + (i % 3) * 7;
+            const fern = new THREE.Mesh(new THREE.DodecahedronGeometry(1.35, 0), fernMat);
+            fern.position.set(Math.cos(angle) * dist, 0.5, Math.sin(angle) * dist);
+            fern.scale.set(1.3, 0.65, 1.3);
+            fern.castShadow = true;
+            worldGroup.add(fern);
+        }
+    }
+    buildPangaeaScenery();
+
+    // =========================================================================
+    // 5. JIM HENSON ANIMATRONIC-MODELLE FÜR ALLE 5 SINCLAIR-CHARAKTERE
+    // =========================================================================
+    function buildSinclairCharacterMesh(charId) {
+        const root = new THREE.Group();
+        const clawMat = new THREE.MeshStandardMaterial({ color: 0xd6d3d1, roughness: 0.55 });
+        const eyeWhiteMat = new THREE.MeshStandardMaterial({ color: 0xfef9c3, roughness: 0.42 });
+        const pupilMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.35 });
+
+        function addEyes(headGrp, y, z, sep, size, skinMat, browColor, hasGlasses = false) {
+            const browMat = new THREE.MeshStandardMaterial({ color: browColor, roughness: 0.8 });
+            [-sep, sep].forEach(ex => {
+                const eye = new THREE.Mesh(new THREE.SphereGeometry(size, 16, 16), eyeWhiteMat);
+                eye.position.set(ex, y, z);
+                headGrp.add(eye);
+
+                const pupil = new THREE.Mesh(new THREE.SphereGeometry(size * 0.48, 12, 12), pupilMat);
+                pupil.position.set(ex, y - size * 0.08, z + size * 0.84);
+                headGrp.add(pupil);
+
+                const lid = new THREE.Mesh(
+                    new THREE.SphereGeometry(size * 1.06, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.44),
+                    skinMat
+                );
+                lid.position.set(ex, y + size * 0.08, z);
+                lid.rotation.x = -0.32;
+                headGrp.add(lid);
+
+                const brow = new THREE.Mesh(new THREE.BoxGeometry(size * 2.1, size * 0.75, size * 1.3), browMat);
+                brow.position.set(ex, y + size * 1.15, z + size * 0.15);
+                brow.rotation.z = ex < 0 ? -0.1 : 0.1;
+                headGrp.add(brow);
+
+                if (hasGlasses) {
+                    const frame = new THREE.Mesh(
+                        new THREE.TorusGeometry(size * 1.32, 0.045, 8, 22),
+                        new THREE.MeshStandardMaterial({ color: 0xec4899, roughness: 0.35 })
+                    );
+                    frame.position.set(ex, y, z + size * 0.88);
+                    headGrp.add(frame);
+                }
+            });
+            if (hasGlasses) {
+                const bridge = new THREE.Mesh(
+                    new THREE.BoxGeometry(sep * 1.1, 0.06, 0.06),
+                    new THREE.MeshStandardMaterial({ color: 0xec4899, roughness: 0.35 })
+                );
+                bridge.position.set(0, y + 0.04, z + size * 0.9);
+                headGrp.add(bridge);
+            }
+        }
+
+        function addTail(colorMat, len = 2.6, radius = 0.8) {
+            const tailGrp = new THREE.Group();
+            tailGrp.position.set(0, 1.3, -1.05);
+            const cone = new THREE.Mesh(new THREE.ConeGeometry(radius, len, 14), colorMat);
+            cone.rotation.x = -Math.PI * 0.45;
+            cone.position.set(0, -0.2, -len * 0.44);
+            cone.castShadow = true;
+            tailGrp.add(cone);
+            root.add(tailGrp);
+            return tailGrp;
+        }
+
+        function addLimbs(skinMat, sleeveMat, pantsMat, legX, armX, armY, scale = 1) {
+            function makeArm(side) {
+                const ag = new THREE.Group();
+                ag.position.set(side * armX, armY, 0.05);
+                const sleeve = new THREE.Mesh(new THREE.CylinderGeometry(0.34 * scale, 0.32 * scale, 0.48 * scale, 12), sleeveMat);
+                sleeve.position.y = -0.2 * scale;
+                sleeve.castShadow = true;
+                ag.add(sleeve);
+
+                const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.27 * scale, 0.3 * scale, 0.68 * scale, 12), skinMat);
+                arm.position.y = -0.66 * scale;
+                arm.castShadow = true;
+                ag.add(arm);
+
+                const hand = new THREE.Mesh(new THREE.BoxGeometry(0.4 * scale, 0.28 * scale, 0.42 * scale), skinMat);
+                hand.position.set(0, -1.0 * scale, 0.05);
+                hand.castShadow = true;
+                ag.add(hand);
+
+                root.add(ag);
+                return ag;
+            }
+            function makeLeg(side) {
+                const lg = new THREE.Group();
+                lg.position.set(side * legX, 1.0 * scale, 0);
+                const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.4 * scale, 0.45 * scale, 0.8 * scale, 12), pantsMat);
+                leg.position.y = -0.4 * scale;
+                leg.castShadow = true;
+                lg.add(leg);
+
+                const foot = new THREE.Mesh(new THREE.BoxGeometry(0.74 * scale, 0.3 * scale, 1.0 * scale), skinMat);
+                foot.position.set(0, -0.85 * scale, 0.18 * scale);
+                foot.castShadow = true;
+                lg.add(foot);
+
+                [-0.2, 0, 0.2].forEach(cx => {
+                    const claw = new THREE.Mesh(new THREE.ConeGeometry(0.065 * scale, 0.2 * scale, 6), clawMat);
+                    claw.position.set(cx * scale, -0.9 * scale, 0.72 * scale);
+                    claw.rotation.x = Math.PI * 0.48;
+                    lg.add(claw);
+                });
+
+                root.add(lg);
+                return lg;
+            }
+            return { armL: makeArm(-1), armR: makeArm(1), legL: makeLeg(-1), legR: makeLeg(1) };
+        }
+
+        // --- 1. EARL SINCLAIR ---
+        if (charId === 'earl') {
+            const skinMat = new THREE.MeshStandardMaterial({ color: 0x5f853e, roughness: 0.78, metalness: 0.04 });
+            const bellyMat = new THREE.MeshStandardMaterial({ color: 0xd4c298, roughness: 0.84 });
+            const shirtMat = new THREE.MeshStandardMaterial({ map: plaidTex, roughness: 0.88 });
+            const pantsMat = new THREE.MeshStandardMaterial({ color: 0x573b2c, roughness: 0.9 });
+            const beltMat = new THREE.MeshStandardMaterial({ color: 0x1e242b, roughness: 0.55 });
+            const goldMat = new THREE.MeshStandardMaterial({ color: 0xeab308, roughness: 0.35, metalness: 0.7 });
+            const toothMat = new THREE.MeshStandardMaterial({ color: 0xf5f5f4, roughness: 0.5 });
+
+            const hips = new THREE.Mesh(new THREE.CylinderGeometry(1.22, 1.32, 0.88, 20), pantsMat);
+            hips.position.set(0, 1.32, 0);
+            hips.scale.set(1.26, 1, 1.08);
+            hips.castShadow = true;
+            root.add(hips);
+
+            const belt = new THREE.Mesh(new THREE.CylinderGeometry(1.25, 1.25, 0.22, 20), beltMat);
+            belt.position.set(0, 1.74, 0);
+            belt.scale.set(1.28, 1, 1.1);
+            root.add(belt);
+
+            const buckle = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.26, 0.14), goldMat);
+            buckle.position.set(0, 1.74, 1.32);
+            root.add(buckle);
+
+            const belly = new THREE.Mesh(new THREE.SphereGeometry(1.36, 22, 18), shirtMat);
+            belly.position.set(0, 2.38, 0.08);
+            belly.scale.set(1.22, 1.05, 1.08);
+            belly.castShadow = true;
+            root.add(belly);
+
+            const chest = new THREE.Mesh(new THREE.SphereGeometry(0.95, 16, 14), bellyMat);
+            chest.position.set(0, 2.32, 0.78);
+            chest.scale.set(0.92, 0.95, 0.62);
+            root.add(chest);
+
+            const shoulders = new THREE.Mesh(new THREE.BoxGeometry(2.46, 0.84, 1.48), shirtMat);
+            shoulders.position.set(0, 2.94, 0.02);
+            shoulders.castShadow = true;
+            root.add(shoulders);
+
+            const headGroup = new THREE.Group();
+            headGroup.position.set(0, 3.74, 0.24);
+            root.add(headGroup);
+
+            const cranium = new THREE.Mesh(new THREE.SphereGeometry(1.02, 22, 18), skinMat);
+            cranium.position.set(0, 0.36, -0.06);
+            cranium.scale.set(1.16, 1.02, 1.18);
+            cranium.castShadow = true;
+            headGroup.add(cranium);
+
+            const snout = new THREE.Mesh(new THREE.SphereGeometry(0.76, 18, 14), skinMat);
+            snout.position.set(0, 0.22, 0.72);
+            snout.scale.set(1.14, 0.72, 1.12);
+            snout.castShadow = true;
+            headGroup.add(snout);
+
+            [-0.35, 0.35].forEach(nx => {
+                const bump = new THREE.Mesh(new THREE.SphereGeometry(0.2, 12, 12), skinMat);
+                bump.position.set(nx, 0.55, 1.12);
+                headGroup.add(bump);
+            });
+
+            const jaw = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.46, 1.54), skinMat);
+            jaw.position.set(0, -0.2, 0.58);
+            jaw.castShadow = true;
+            headGroup.add(jaw);
+
+            [-0.4, -0.13, 0.13, 0.4].forEach(tx => {
+                const tooth = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.075, 0.16, 8), toothMat);
+                tooth.position.set(tx, 0.03, 1.24);
+                headGroup.add(tooth);
+            });
+
+            addEyes(headGroup, 0.56, 0.72, 0.45, 0.23, skinMat, 0x3b5723, false);
+
+            for (let i = 0; i < 6; i++) {
+                const spike = new THREE.Mesh(new THREE.ConeGeometry(0.21, 0.52, 8), goldMat);
+                spike.position.set(0, 3.36 - i * 0.26, -0.78 - i * 0.34);
+                spike.rotation.x = -Math.PI * 0.66;
+                root.add(spike);
+            }
+
+            const tailGroup = addTail(skinMat, 2.8, 0.88);
+            const limbs = addLimbs(skinMat, shirtMat, pantsMat, 0.7, 1.38, 2.84, 1);
+            root.userData = { headGroup, tailGroup, ...limbs, panMesh: null };
+            return root;
+        }
+
+        // --- 2. FRAN SINCLAIR ---
+        if (charId === 'fran') {
+            const skinMat = new THREE.MeshStandardMaterial({ color: 0x8ea64b, roughness: 0.76 });
+            const dressMat = new THREE.MeshStandardMaterial({ color: 0xec4899, roughness: 0.82 });
+            const collarMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.7 });
+            const hairMat = new THREE.MeshStandardMaterial({ color: 0x9a3412, roughness: 0.88 });
+            const pearlMat = new THREE.MeshStandardMaterial({ color: 0xfef3c7, roughness: 0.25, metalness: 0.3 });
+
+            const skirt = new THREE.Mesh(new THREE.CylinderGeometry(0.95, 1.38, 1.45, 20), dressMat);
+            skirt.position.set(0, 1.48, 0);
+            skirt.castShadow = true;
+            root.add(skirt);
+
+            const torso = new THREE.Mesh(new THREE.SphereGeometry(1.04, 20, 16), dressMat);
+            torso.position.set(0, 2.48, 0.04);
+            torso.scale.set(1.06, 1.08, 0.96);
+            torso.castShadow = true;
+            root.add(torso);
+
+            const collar = new THREE.Mesh(new THREE.TorusGeometry(0.66, 0.14, 10, 22), collarMat);
+            collar.rotation.x = Math.PI * 0.45;
+            collar.position.set(0, 3.12, 0.14);
+            root.add(collar);
+
+            for (let p = -3; p <= 3; p++) {
+                const pearl = new THREE.Mesh(new THREE.SphereGeometry(0.085, 10, 10), pearlMat);
+                pearl.position.set(p * 0.17, 2.94 - Math.abs(p) * 0.02, 0.74);
+                root.add(pearl);
+            }
+
+            const headGroup = new THREE.Group();
+            headGroup.position.set(0, 3.68, 0.16);
+            root.add(headGroup);
+
+            const head = new THREE.Mesh(new THREE.SphereGeometry(0.88, 20, 16), skinMat);
+            head.position.set(0, 0.3, 0);
+            head.scale.set(1.04, 1.02, 1.1);
+            head.castShadow = true;
+            headGroup.add(head);
+
+            const snout = new THREE.Mesh(new THREE.SphereGeometry(0.62, 16, 14), skinMat);
+            snout.position.set(0, 0.14, 0.66);
+            snout.scale.set(1.04, 0.68, 1.05);
+            headGroup.add(snout);
+
+            // Lockige 90er-Jahre-Frisur
+            const hairAngles = [
+                [-0.65, 0.72, -0.15], [0.65, 0.72, -0.15], [-0.4, 0.95, -0.2], [0.4, 0.95, -0.2],
+                [0, 1.0, -0.25], [-0.75, 0.35, -0.3], [0.75, 0.35, -0.3], [0, 0.55, -0.75]
+            ];
+            hairAngles.forEach(([hx, hy, hz]) => {
+                const curl = new THREE.Mesh(new THREE.SphereGeometry(0.42, 12, 12), hairMat);
+                curl.position.set(hx, hy, hz);
+                curl.castShadow = true;
+                headGroup.add(curl);
+            });
+
+            addEyes(headGroup, 0.46, 0.66, 0.36, 0.2, skinMat, 0x7c2d12, false);
+
+            const tailGroup = addTail(skinMat, 2.5, 0.74);
+            const limbs = addLimbs(skinMat, dressMat, skinMat, 0.54, 1.14, 2.8, 0.92);
+            root.userData = { headGroup, tailGroup, ...limbs, panMesh: null };
+            return root;
+        }
+
+        // --- 3. ROBBIE SINCLAIR ---
+        if (charId === 'robbie') {
+            const skinMat = new THREE.MeshStandardMaterial({ color: 0x6b9e44, roughness: 0.76 });
+            const jacketMat = new THREE.MeshStandardMaterial({ color: 0xb91c1c, roughness: 0.62, metalness: 0.15 });
+            const shirtMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.85 });
+            const jeansMat = new THREE.MeshStandardMaterial({ color: 0x1d4ed8, roughness: 0.88 });
+            const spikeHairMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.7 });
+
+            const hips = new THREE.Mesh(new THREE.CylinderGeometry(0.84, 0.88, 0.82, 16), jeansMat);
+            hips.position.set(0, 1.38, 0);
+            hips.castShadow = true;
+            root.add(hips);
+
+            const torso = new THREE.Mesh(new THREE.BoxGeometry(1.62, 1.38, 1.06), jacketMat);
+            torso.position.set(0, 2.42, 0);
+            torso.castShadow = true;
+            root.add(torso);
+
+            const whiteTee = new THREE.Mesh(new THREE.BoxGeometry(0.68, 1.34, 0.14), shirtMat);
+            whiteTee.position.set(0, 2.42, 0.5);
+            root.add(whiteTee);
+
+            const headGroup = new THREE.Group();
+            headGroup.position.set(0, 3.58, 0.14);
+            root.add(headGroup);
+
+            const head = new THREE.Mesh(new THREE.SphereGeometry(0.82, 20, 16), skinMat);
+            head.position.set(0, 0.28, 0);
+            head.scale.set(0.98, 1.04, 1.12);
+            head.castShadow = true;
+            headGroup.add(head);
+
+            const snout = new THREE.Mesh(new THREE.SphereGeometry(0.56, 16, 12), skinMat);
+            snout.position.set(0, 0.12, 0.66);
+            snout.scale.set(0.95, 0.66, 1.12);
+            headGroup.add(snout);
+
+            // Aufgestellte 90er-Stachelhaare (Punk-Frisur)
+            for (let s = -2; s <= 2; s++) {
+                const spike = new THREE.Mesh(new THREE.ConeGeometry(0.22, 0.88, 8), spikeHairMat);
+                spike.position.set(s * 0.22, 1.12 - Math.abs(s) * 0.08, -0.05);
+                spike.rotation.z = -s * 0.22;
+                spike.castShadow = true;
+                headGroup.add(spike);
+            }
+
+            addEyes(headGroup, 0.44, 0.62, 0.33, 0.19, skinMat, 0xd97706, false);
+
+            const tailGroup = addTail(skinMat, 2.7, 0.65);
+            const limbs = addLimbs(skinMat, jacketMat, jeansMat, 0.48, 1.04, 2.9, 0.94);
+            root.userData = { headGroup, tailGroup, ...limbs, panMesh: null };
+            return root;
+        }
+
+        // --- 4. CHARLENE SINCLAIR ---
+        if (charId === 'charlene') {
+            const skinMat = new THREE.MeshStandardMaterial({ color: 0x7cb356, roughness: 0.76 });
+            const sweaterMat = new THREE.MeshStandardMaterial({ color: 0x14b8a6, roughness: 0.82 });
+            const leggingsMat = new THREE.MeshStandardMaterial({ color: 0xdb2777, roughness: 0.85 });
+            const bowMat = new THREE.MeshStandardMaterial({ color: 0xf43f5e, roughness: 0.5 });
+
+            const hips = new THREE.Mesh(new THREE.CylinderGeometry(0.82, 0.86, 0.76, 16), leggingsMat);
+            hips.position.set(0, 1.32, 0);
+            hips.castShadow = true;
+            root.add(hips);
+
+            const sweater = new THREE.Mesh(new THREE.SphereGeometry(0.96, 18, 16), sweaterMat);
+            sweater.position.set(0, 2.28, 0);
+            sweater.scale.set(1.02, 1.12, 0.94);
+            sweater.castShadow = true;
+            root.add(sweater);
+
+            const headGroup = new THREE.Group();
+            headGroup.position.set(0, 3.42, 0.14);
+            root.add(headGroup);
+
+            const head = new THREE.Mesh(new THREE.SphereGeometry(0.8, 20, 16), skinMat);
+            head.position.set(0, 0.28, 0);
+            head.castShadow = true;
+            headGroup.add(head);
+
+            const snout = new THREE.Mesh(new THREE.SphereGeometry(0.54, 16, 12), skinMat);
+            snout.position.set(0, 0.12, 0.6);
+            snout.scale.set(0.98, 0.66, 1.02);
+            headGroup.add(snout);
+
+            // Große rosa 90er-Haarschleife
+            const bowL = new THREE.Mesh(new THREE.ConeGeometry(0.28, 0.52, 8), bowMat);
+            bowL.position.set(-0.28, 1.05, 0.05);
+            bowL.rotation.z = Math.PI * 0.45;
+            const bowR = new THREE.Mesh(new THREE.ConeGeometry(0.28, 0.52, 8), bowMat);
+            bowR.position.set(0.28, 1.05, 0.05);
+            bowR.rotation.z = -Math.PI * 0.45;
+            headGroup.add(bowL, bowR);
+
+            // Runde Teenager-Brille
+            addEyes(headGroup, 0.42, 0.6, 0.32, 0.19, skinMat, 0x3f6212, true);
+
+            const tailGroup = addTail(skinMat, 2.3, 0.64);
+            const limbs = addLimbs(skinMat, sweaterMat, leggingsMat, 0.46, 1.0, 2.68, 0.9);
+            root.userData = { headGroup, tailGroup, ...limbs, panMesh: null };
+            return root;
+        }
+
+        // --- 5. BABY SINCLAIR ("NICHT DIE MAMA!") MIT WINDEL & BRATPFANNE ---
+        const babySkinMat = new THREE.MeshStandardMaterial({ color: 0xf4a29e, roughness: 0.72 });
+        const diaperMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.85 });
+        const panMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.32, metalness: 0.78 });
+
+        const diaper = new THREE.Mesh(new THREE.SphereGeometry(0.96, 18, 16), diaperMat);
+        diaper.position.set(0, 1.05, 0);
+        diaper.scale.set(1.12, 0.88, 1.08);
+        diaper.castShadow = true;
+        root.add(diaper);
+
+        const belly = new THREE.Mesh(new THREE.SphereGeometry(0.88, 18, 16), babySkinMat);
+        belly.position.set(0, 1.72, 0.06);
+        belly.scale.set(1.08, 0.96, 1.04);
+        belly.castShadow = true;
+        root.add(belly);
+
+        const headGroup = new THREE.Group();
+        headGroup.position.set(0, 2.68, 0.12);
+        root.add(headGroup);
+
+        const head = new THREE.Mesh(new THREE.SphereGeometry(0.94, 22, 18), babySkinMat);
+        head.position.set(0, 0.32, 0);
+        head.scale.set(1.12, 1.02, 1.08);
+        head.castShadow = true;
+        headGroup.add(head);
+
+        const snout = new THREE.Mesh(new THREE.SphereGeometry(0.62, 16, 12), babySkinMat);
+        snout.position.set(0, 0.12, 0.68);
+        snout.scale.set(1.1, 0.66, 0.96);
+        headGroup.add(snout);
+
+        // Riesige ausdrucksstarke Kulleraugen
+        addEyes(headGroup, 0.48, 0.68, 0.36, 0.25, babySkinMat, 0xe11d48, false);
+
+        const tailGroup = addTail(babySkinMat, 1.6, 0.56);
+        const limbs = addLimbs(babySkinMat, babySkinMat, diaperMat, 0.48, 0.96, 1.92, 0.76);
+
+        // Bratpfanne in der rechten Hand ("Nicht die Mama!")
+        const panMesh = new THREE.Group();
+        panMesh.position.set(0, -0.78, 0.25);
+        const panHandle = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.14, 0.72), panMat);
+        panHandle.position.z = 0.32;
+        const panDisc = new THREE.Mesh(new THREE.CylinderGeometry(0.48, 0.42, 0.14, 18), panMat);
+        panDisc.position.z = 0.92;
+        panDisc.castShadow = true;
+        panMesh.add(panHandle, panDisc);
+        limbs.armR.add(panMesh);
+
+        root.userData = { headGroup, tailGroup, ...limbs, panMesh };
+        return root;
+    }
+
+    // =========================================================================
+    // 6. TYCOON-BASEN (LINKS DEINE FABRIK, RECHTS FREUNDES-FABRIK) & 15 STUFEN
+    // =========================================================================
+    function createFactoryPlot(offsetX, accentHex) {
+        const plot = new THREE.Group();
+        plot.position.set(offsetX, 0, 0);
+
+        const foundation = new THREE.Mesh(
+            new THREE.BoxGeometry(32, 0.8, 38),
+            new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.58, metalness: 0.22 })
+        );
+        foundation.position.y = -0.2;
+        foundation.receiveShadow = true;
+        plot.add(foundation);
+
+        const edgeMat = new THREE.MeshStandardMaterial({
+            color: accentHex,
+            emissive: accentHex,
+            emissiveIntensity: 0.25,
+            roughness: 0.35
+        });
+        const edges = [
+            new THREE.Mesh(new THREE.BoxGeometry(32.5, 0.9, 0.65), edgeMat),
+            new THREE.Mesh(new THREE.BoxGeometry(32.5, 0.9, 0.65), edgeMat),
+            new THREE.Mesh(new THREE.BoxGeometry(0.65, 0.9, 38.5), edgeMat),
+            new THREE.Mesh(new THREE.BoxGeometry(0.65, 0.9, 38.5), edgeMat)
+        ];
+        edges[0].position.set(0, -0.15, -19);
+        edges[1].position.set(0, -0.15, 19);
+        edges[2].position.set(-16, -0.15, 0);
+        edges[3].position.set(16, -0.15, 0);
+        plot.add(...edges);
+
+        // Haupt-Förderband
+        const belt1 = new THREE.Mesh(
+            new THREE.BoxGeometry(4.4, 0.55, 24),
+            new THREE.MeshStandardMaterial({ map: conveyorTex, roughness: 0.5, metalness: 0.35 })
+        );
+        belt1.position.set(-2, 0.45, -1);
+        belt1.receiveShadow = true;
+        plot.add(belt1);
+
+        // Geldsammler-Pad (Collector)
+        const collector = new THREE.Mesh(
+            new THREE.CylinderGeometry(2.5, 2.7, 0.35, 24),
+            new THREE.MeshStandardMaterial({ color: 0x10b981, emissive: 0x059669, emissiveIntensity: 0.35, roughness: 0.3 })
+        );
+        collector.position.set(-8.5, 0.35, 11);
+        collector.receiveShadow = true;
+        plot.add(collector);
+
+        // Riesen-Squishy auf Podest zum Kneten
+        const giantSquishy = new THREE.Mesh(
+            new THREE.SphereGeometry(2.3, 28, 24),
+            new THREE.MeshPhysicalMaterial({
+                color: 0xff69b4,
+                roughness: 0.22,
+                metalness: 0.04,
+                clearcoat: 0.7,
+                clearcoatRoughness: 0.16
+            })
+        );
+        giantSquishy.position.set(9.5, 2.5, 3);
+        giantSquishy.castShadow = true;
+        plot.add(giantSquishy);
+
+        const pedestal = new THREE.Mesh(
+            new THREE.CylinderGeometry(2.7, 3.0, 0.6, 24),
+            new THREE.MeshStandardMaterial({ color: 0xeab308, roughness: 0.34, metalness: 0.62 })
+        );
+        pedestal.position.set(9.5, 0.45, 3);
+        pedestal.receiveShadow = true;
+        plot.add(pedestal);
+
+        return { plot, giantSquishy, collector };
+    }
+
+    const myFactory = createFactoryPlot(State.myPlotX, 0xf97316);
+    const friendFactory = createFactoryPlot(State.friendPlotX, 0x38bdf8);
+    worldGroup.add(myFactory.plot, friendFactory.plot);
+
+    // Breite Pangaea-Arena-Brücke in der Mitte
+    const arenaBridge = new THREE.Mesh(
+        new THREE.BoxGeometry(12, 0.6, 10),
+        new THREE.MeshStandardMaterial({ color: 0xfbbf24, roughness: 0.34, metalness: 0.55 })
+    );
+    arenaBridge.position.set(0, 0.12, 4);
+    arenaBridge.receiveShadow = true;
+    worldGroup.add(arenaBridge);
+
+    // 3D-Maschinen & Ausbauten für meine Fabrik
+    const builtProps = [];
+    let babyHelperMesh = null;
+    let rainbowRingMesh = null;
+    let wesaysoMonolith = null;
+
+    function addMachineProp(localX, localZ, w, h, d, colorHex, yPos = h * 0.5 + 0.3) {
+        const m = new THREE.Mesh(
+            new THREE.BoxGeometry(w, h, d),
+            new THREE.MeshStandardMaterial({
+                color: colorHex,
+                emissive: colorHex,
+                emissiveIntensity: 0.18,
+                roughness: 0.38,
+                metalness: 0.42
+            })
+        );
+        m.position.set(State.myPlotX + localX, yPos, localZ);
+        m.castShadow = true;
+        m.receiveShadow = true;
+        worldGroup.add(m);
+        builtProps.push(m);
+        return m;
+    }
+
+    const TYCOON_STAGES = [
+        { id: 'dropper1', name: 'Dino-Teig-Dropper I', cost: 25, x: -8.5, z: -11, apply: () => { addMachineProp(-2, -11.5, 3.6, 4.4, 3.6, 0xf97316); State.incomePerSec += 4; } },
+        { id: 'press', name: 'Squish-Presse', cost: 65, x: -8.5, z: -6.5, apply: () => { addMachineProp(-2, -6.5, 5.2, 2.8, 1.4, 0x38bdf8); State.valueMultiplier *= 1.45; State.incomePerSec += 6; } },
+        { id: 'glaze', name: 'Glasur-Sprühstation', cost: 130, x: -8.5, z: -2, apply: () => { addMachineProp(-2, -2, 5.2, 2.8, 1.4, 0xec4899); State.valueMultiplier *= 1.5; State.incomePerSec += 10; } },
+        { id: 'scanner', name: 'Qualitäts-Laser-Scanner', cost: 230, x: -8.5, z: 2.5, apply: () => { addMachineProp(-2, 2.5, 5.2, 3.0, 1.2, 0x10b981); State.valueMultiplier *= 1.65; State.incomePerSec += 15; } },
+        { id: 'dropper2', name: 'Dino-Teig-Dropper II', cost: 380, x: 4.5, z: -11, apply: () => { State.dropperCount = 2; addMachineProp(2.5, -11.5, 3.4, 4.6, 3.4, 0xeab308); State.incomePerSec += 22; } },
+        { id: 'glitter', name: 'Aroma- & Glitzer-Kammer', cost: 600, x: 4.5, z: -6.5, apply: () => { addMachineProp(2.5, -6.5, 4.8, 3.0, 1.6, 0xa855f7); State.baseSquishPower += 4; State.incomePerSec += 30; } },
+        {
+            id: 'babyBot',
+            name: 'Baby-Sinclair-Assistent',
+            cost: 920,
+            x: 4.5,
+            z: -2,
+            apply: () => {
+                State.babyAssistantActive = true;
+                babyHelperMesh = buildSinclairCharacterMesh('baby');
+                babyHelperMesh.scale.setScalar(0.62);
+                babyHelperMesh.position.set(State.myPlotX + 5.2, 0.4, 3);
+                worldGroup.add(babyHelperMesh);
+                builtProps.push(babyHelperMesh);
+                State.incomePerSec += 45;
+            }
+        },
+        { id: 'oven', name: 'Megalosaurus-Dampf-Ofen', cost: 1380, x: 4.5, z: 2.5, apply: () => { addMachineProp(3.5, 2.5, 4.6, 4.2, 4.0, 0xdc2626); State.valueMultiplier *= 1.7; State.incomePerSec += 65; } },
+        { id: 'robotArm', name: 'Roboter-Greifarm', cost: 2050, x: -8.5, z: 6.5, apply: () => { addMachineProp(-5.5, 6.5, 2.4, 4.5, 2.4, 0x64748b); State.conveyorSpeed = 7.4; State.incomePerSec += 90; } },
+        {
+            id: 'line2',
+            name: 'Zweite Turbo-Linie',
+            cost: 3000,
+            x: 4.5,
+            z: 7,
+            apply: () => {
+                State.secondLineActive = true;
+                const belt2 = new THREE.Mesh(
+                    new THREE.BoxGeometry(3.6, 0.55, 22),
+                    new THREE.MeshStandardMaterial({ map: conveyorTex, roughness: 0.45, metalness: 0.4 })
+                );
+                belt2.position.set(State.myPlotX + 3.2, 0.45, -1);
+                belt2.receiveShadow = true;
+                worldGroup.add(belt2);
+                builtProps.push(belt2);
+                State.incomePerSec += 130;
+            }
+        },
+        { id: 'autoCol', name: 'Auto-Bank Sammler', cost: 4300, x: -4.2, z: 12.5, apply: () => { State.autoCollect = true; State.incomePerSec += 160; } },
+        { id: 'crystalInfuser', name: 'Gold- & Kristall-Infuser', cost: 6200, x: 1.5, z: 12.5, apply: () => { addMachineProp(0.5, 8.5, 5.4, 3.6, 2.0, 0x22d3ee); State.baseSquishPower += 10; State.incomePerSec += 220; } },
+        {
+            id: 'rainbow',
+            name: 'Regenbogen-Reaktor (3x)',
+            cost: 9000,
+            x: 7.5,
+            z: 12.5,
+            apply: () => {
+                State.rainbowReactorActive = true;
+                State.valueMultiplier *= 2.0;
+                rainbowRingMesh = new THREE.Mesh(
+                    new THREE.TorusGeometry(3.5, 0.22, 12, 36),
+                    new THREE.MeshStandardMaterial({ color: 0xf472b6, emissive: 0xa855f7, emissiveIntensity: 0.65 })
+                );
+                rainbowRingMesh.rotation.x = Math.PI / 2;
+                rainbowRingMesh.position.set(State.myPlotX + 9.5, 0.7, 3);
+                worldGroup.add(rainbowRingMesh);
+                builtProps.push(rainbowRingMesh);
+                State.incomePerSec += 340;
+            }
+        },
+        {
+            id: 'wesayso',
+            name: 'WESAYSO-Mega-Zentrale',
+            cost: 13500,
+            x: 0,
+            z: -15.5,
+            apply: () => {
+                State.wesaysoHqActive = true;
+                addMachineProp(0, -16.8, 28, 7.5, 2.4, 0x334155);
+                wesaysoMonolith = new THREE.Mesh(
+                    new THREE.OctahedronGeometry(2.4, 1),
+                    new THREE.MeshPhysicalMaterial({ color: 0xfacc15, metalness: 0.6, roughness: 0.15, clearcoat: 0.8 })
+                );
+                wesaysoMonolith.position.set(State.myPlotX, 10.5, -16.8);
+                worldGroup.add(wesaysoMonolith);
+                builtProps.push(wesaysoMonolith);
+                State.baseSquishPower += 25;
+                State.incomePerSec += 550;
+            }
+        },
+        {
+            id: 'prestige',
+            name: '⭐ PRESTIGE-PORTAL (Reset +100%)',
+            cost: 20000,
+            x: 11.5,
+            z: 14.5,
+            isPrestige: true,
+            apply: () => {}
+        }
+    ];
+
+    const stageButtons = [];
+
+    TYCOON_STAGES.forEach((st, idx) => {
+        const pad = new THREE.Mesh(
+            new THREE.BoxGeometry(3.3, 0.26, 3.3),
+            new THREE.MeshStandardMaterial({
+                color: st.isPrestige ? 0xe879f9 : 0x4ade80,
+                emissive: st.isPrestige ? 0xc026d3 : 0x16a34a,
+                emissiveIntensity: 0.35,
+                roughness: 0.35
+            })
+        );
+        pad.position.set(State.myPlotX + st.x, 0.3, st.z);
+        pad.receiveShadow = true;
+        pad.visible = idx === 0;
+        worldGroup.add(pad);
+
+        const labelEl = document.createElement('div');
+        labelEl.className = 'world-pad-label';
+        labelEl.innerHTML = `
+            <div class="world-pad-card">
+                <div class="text-[11px] font-extrabold ${st.isPrestige ? 'text-fuchsia-300' : 'text-emerald-300'}">${st.name}</div>
+                <div class="text-xs font-extrabold text-amber-300">$${st.cost.toLocaleString('de-DE')}</div>
+            </div>
+        `;
+        labelEl.style.display = idx === 0 ? 'block' : 'none';
+        worldLabelsLayer.appendChild(labelEl);
+
+        stageButtons.push({
+            ...st,
+            idx,
+            unlocked: false,
+            visible: idx === 0,
+            cooldown: 0,
+            pad,
+            labelEl
+        });
+    });
+
+    const collectorLabel = document.createElement('div');
+    collectorLabel.className = 'world-pad-label';
+    collectorLabel.innerHTML = `
+        <div class="world-pad-card border-emerald-400">
+            <div class="text-[10px] font-bold text-emerald-300">💰 SAMMLER</div>
+            <div id="world-collector-val" class="text-xs font-extrabold text-white">$0</div>
+        </div>
+    `;
+    worldLabelsLayer.appendChild(collectorLabel);
+
+    const giantSquishLabel = document.createElement('div');
+    giantSquishLabel.className = 'world-pad-label';
+    giantSquishLabel.innerHTML = `
+        <div class="world-pad-card border-pink-400">
+            <div class="text-[10px] font-extrabold text-pink-300">💥 RIESEN-SQUISHY</div>
+            <div id="world-squish-key-hint" class="text-xs font-extrabold text-amber-200">Taste [F]</div>
+        </div>
+    `;
+    worldLabelsLayer.appendChild(giantSquishLabel);
+
+    // =========================================================================
+    // 7. SPIELER & FREUND AVATARE (LIVE WECHSELBAR)
+    // =========================================================================
+    let playerMesh = buildSinclairCharacterMesh(State.characterId);
+    playerMesh.position.set(State.myPlotX, 0.4, 14);
+    scene.add(playerMesh);
+
+    let friendMesh = buildSinclairCharacterMesh(State.friendCharacterId);
+    friendMesh.position.set(State.friendPlotX, 0.4, 14);
+    friendMesh.visible = false;
+    scene.add(friendMesh);
+
+    const friendTargetPos = new THREE.Vector3(State.friendPlotX, 0.4, 14);
+    let friendTargetRotY = Math.PI;
+    let playerVelY = 0;
+    let isGrounded = true;
+    let walkPhase = 0;
+    let squishAnim = 0;
+    let friendSquishAnim = 0;
+
+    function switchPlayerCharacter(newId) {
+        if (!CHARACTERS[newId] || newId === State.characterId) return;
+        const oldPos = playerMesh.position.clone();
+        const oldRot = playerMesh.rotation.y;
+        scene.remove(playerMesh);
+        State.characterId = newId;
+        playerMesh = buildSinclairCharacterMesh(newId);
+        playerMesh.position.copy(oldPos);
+        playerMesh.rotation.y = oldRot;
+        scene.add(playerMesh);
+        renderCharacterGrid();
+        updateAllHUD();
+        sendMultiplayerPacket({ type: 'char', charId: newId });
+        showToast(`🦖 Charakter gewechselt: ${CHARACTERS[newId].name}`);
+    }
+
+    function setFriendCharacter(newId) {
+        if (!CHARACTERS[newId] || newId === State.friendCharacterId) return;
+        const oldPos = friendMesh.position.clone();
+        const wasVis = friendMesh.visible;
+        scene.remove(friendMesh);
+        State.friendCharacterId = newId;
+        friendMesh = buildSinclairCharacterMesh(newId);
+        friendMesh.position.copy(oldPos);
+        friendMesh.visible = wasVis;
+        scene.add(friendMesh);
+    }
+
+    // =========================================================================
+    // 8. FÖRDERBAND-SQUISHIES & PRODUKTION
+    // =========================================================================
+    const beltSquishies = [];
+    let beltSpawnTimer = 0;
+
+    function spawnBeltSquishy(isExtraLine = false) {
+        const cat = SQUISHY_CATALOG[Math.floor(Math.random() * Math.min(9, SQUISHY_CATALOG.length))];
+        const mesh = new THREE.Mesh(
+            new THREE.SphereGeometry(0.68, 18, 14),
+            new THREE.MeshPhysicalMaterial({
+                color: new THREE.Color(cat.color),
+                roughness: 0.22,
+                metalness: 0.04,
+                clearcoat: 0.72,
+                clearcoatRoughness: 0.15
+            })
+        );
+        const laneX = isExtraLine ? 3.2 : (-2 + (State.dropperCount > 1 ? (Math.random() - 0.5) * 1.4 : 0));
+        mesh.position.set(State.myPlotX + laneX, 1.32, -10.5);
+        mesh.castShadow = true;
+        worldGroup.add(mesh);
+
+        const charSpec = CHARACTERS[State.characterId];
+        const prestigeMult = 1 + State.prestigeStars;
+        const val = Math.max(2, Math.round(5 * State.valueMultiplier * charSpec.passiveMult * prestigeMult));
+        beltSquishies.push({ mesh, val, wobble: Math.random() * Math.PI * 2 });
+    }
+
+    // =========================================================================
+    // 9. UI-HILFSFUNKTIONEN, SQUISH-PLUS & PRESTIGE
+    // =========================================================================
+    function showToast(msg) {
+        const pill = document.getElementById('toast-pill');
+        if (!pill) return;
+        pill.textContent = msg;
+        pill.style.opacity = '1';
+        clearTimeout(showToast._t);
+        showToast._t = setTimeout(() => {
+            pill.style.opacity = '0';
+        }, 2300);
+    }
+
+    function spawnCashPopup(amount, sx, sy) {
+        const el = document.createElement('div');
+        el.className = 'cash-popup text-emerald-300 text-base sm:text-lg';
+        el.textContent = `+$${amount.toLocaleString('de-DE')}`;
+        el.style.left = `${sx ?? (window.innerWidth * 0.5 + (Math.random() - 0.5) * 110)}px`;
+        el.style.top = `${sy ?? (window.innerHeight * 0.45 + (Math.random() - 0.5) * 40)}px`;
+        worldLabelsLayer.appendChild(el);
+        setTimeout(() => el.remove(), 880);
+    }
+
+    function getSquishGainPerHit() {
+        const charSpec = CHARACTERS[State.characterId];
+        const prestigeMult = 1 + State.prestigeStars;
+        return Math.max(1, Math.round(State.baseSquishPower * charSpec.squishMult * State.comboMult * prestigeMult));
+    }
+
+    function addCash(amount, showPopup = true) {
+        const rounded = Math.max(1, Math.round(amount));
+        State.cash += rounded;
+        State.totalEarned += rounded;
+        if (showPopup) spawnCashPopup(rounded);
+        if (State.duel.active && State.duel.mode === 'cash') {
+            checkDuelProgress();
+        }
+        updateAllHUD();
+    }
+
+    function pickNextTargetKey() {
+        const others = TARGET_KEYS.filter(k => k !== State.targetKey);
+        State.targetKey = others[Math.floor(Math.random() * others.length)] || 'F';
+        document.getElementById('hud-target-key').textContent = State.targetKey;
+        document.getElementById('world-squish-key-hint').textContent = `Taste [${State.targetKey}]`;
+    }
+
+    function triggerSquishAction(pressedKey = null) {
+        SFX.unlock();
+        const charSpec = CHARACTERS[State.characterId];
+        const isExactKey = pressedKey && pressedKey.toUpperCase() === State.targetKey;
+
+        const comboStep = (isExactKey ? 22 : 12) * charSpec.comboMult;
+        State.comboMeter = Math.min(100, State.comboMeter + comboStep);
+        State.comboMult = State.comboMeter >= 75 ? 3 : (State.comboMeter >= 38 ? 2 : 1);
+
+        const gain = getSquishGainPerHit() * (isExactKey ? 2 : 1);
+        addCash(gain, true);
+        SFX.squish(State.comboMult);
+        squishAnim = 0.22;
+
+        if (State.duel.active && State.duel.mode === 'squish') {
+            State.duel.mySquishes += 1;
+            checkDuelProgress();
+        }
+
+        if (isExactKey || Math.random() < 0.3) {
+            pickNextTargetKey();
+        }
+
+        // Chance auf neuen Squishy für das Lexikon & Trading
+        const dropChance = 0.055 + charSpec.rareBonus * 0.14;
+        if (Math.random() < dropChance) {
+            const maxIdx = Math.min(SQUISHY_CATALOG.length - 2, 4 + Math.floor(State.unlockedStages * 0.5));
+            const picked = SQUISHY_CATALOG[Math.floor(Math.random() * maxIdx)];
+            State.inventoryCounts[picked.id] = (State.inventoryCounts[picked.id] || 0) + 1;
+            updateAllHUD();
+            showToast(`🎁 Squishy entdeckt: ${picked.name}!`);
+        }
+    }
+
+    function triggerJump() {
+        SFX.unlock();
+        if (isGrounded) {
+            const charSpec = CHARACTERS[State.characterId];
+            playerVelY = 12.6 * charSpec.jumpMult;
+            isGrounded = false;
+            SFX.jump();
+        }
+    }
+
+    function performPrestigeReset() {
+        State.prestigeStars += 1;
+        State.cash = 50 + State.prestigeStars * 50;
+        State.incomePerSec = 0;
+        State.collectedPool = 0;
+        State.autoCollect = false;
+        State.conveyorSpeed = 4.6;
+        State.dropperCount = 1;
+        State.valueMultiplier = 1;
+        State.secondLineActive = false;
+        State.babyAssistantActive = false;
+        State.rainbowReactorActive = false;
+        State.wesaysoHqActive = false;
+        State.unlockedStages = 0;
+
+        builtProps.forEach(p => worldGroup.remove(p));
+        builtProps.length = 0;
+        babyHelperMesh = null;
+        rainbowRingMesh = null;
+        wesaysoMonolith = null;
+
+        stageButtons.forEach((b, i) => {
+            b.unlocked = false;
+            b.visible = i === 0;
+            b.pad.visible = i === 0;
+            b.labelEl.style.display = i === 0 ? 'block' : 'none';
+        });
+
+        State.inventoryCounts['prestige_star'] = (State.inventoryCounts['prestige_star'] || 0) + 1;
+        SFX.buy();
+        updateAllHUD();
+        showToast(`⭐ PRESTIGE STUFE ${State.prestigeStars}! Dauerhaft +${State.prestigeStars * 100}% Einkommen!`);
+    }
+
+    function tryBuyStage(btn) {
+        if (!btn || btn.unlocked || !btn.visible) return;
+        const now = performance.now();
+        if (now - btn.cooldown < 450) return;
+        btn.cooldown = now;
+
+        if (State.cash < btn.cost) {
+            showToast(`🔒 Noch $${(btn.cost - Math.floor(State.cash)).toLocaleString('de-DE')} für ${btn.name}`);
+            return;
+        }
+
+        if (btn.isPrestige) {
+            performPrestigeReset();
+            return;
+        }
+
+        State.cash -= btn.cost;
+        btn.unlocked = true;
+        btn.pad.visible = false;
+        btn.labelEl.style.display = 'none';
+        State.unlockedStages += 1;
+        btn.apply();
+
+        const next = stageButtons[btn.idx + 1];
+        if (next) {
+            next.visible = true;
+            next.pad.visible = true;
+            next.labelEl.style.display = 'block';
+        }
+
+        SFX.buy();
+        updateAllHUD();
+        sendMultiplayerPacket({ type: 'stages', count: State.unlockedStages });
+        showToast(`✅ ${btn.name} gebaut!`);
+    }
+
+    function updateAllHUD() {
+        const charSpec = CHARACTERS[State.characterId];
+        const prestigeMult = 1 + State.prestigeStars;
+        const effectiveIncome = Math.round(State.incomePerSec * charSpec.passiveMult * prestigeMult);
+
+        document.getElementById('hud-cash').textContent = `$${Math.floor(State.cash).toLocaleString('de-DE')}`;
+        document.getElementById('hud-income-rate').textContent = `+$${effectiveIncome}/s`;
+        document.getElementById('hud-char-badge').textContent = charSpec.badge;
+        document.getElementById('hud-stage-badge').textContent = `Stufe ${State.unlockedStages}/15`;
+        document.getElementById('hud-prestige-badge').textContent = `⭐ ${State.prestigeStars}`;
+
+        const gain = getSquishGainPerHit();
+        document.getElementById('hud-squish-gain').textContent = `+$${gain}`;
+        document.getElementById('touch-squish-gain').textContent = `+$${gain}`;
+        document.getElementById('hud-combo-mult').textContent = `x${State.comboMult}`;
+        document.getElementById('hud-combo-bar').style.width = `${Math.min(100, State.comboMeter)}%`;
+
+        const discoveredCount = Object.values(State.inventoryCounts).filter(c => c > 0).length;
+        document.getElementById('hud-lexicon-count').textContent = `${discoveredCount}/${SQUISHY_CATALOG.length}`;
+
+        stageButtons.forEach(btn => {
+            if (!btn.visible || btn.unlocked) return;
+            const ready = State.cash >= btn.cost;
+            if (btn.isPrestige) {
+                btn.pad.material.color.setHex(ready ? 0xe879f9 : 0x86198f);
+            } else {
+                btn.pad.material.color.setHex(ready ? 0x4ade80 : 0xfacc15);
+                btn.pad.material.emissive.setHex(ready ? 0x16a34a : 0xca8a04);
+            }
+        });
+    }
+
+    // =========================================================================
+    // 10. MENÜS RENDERN (CHARAKTERE, LEXIKON, TRADING)
+    // =========================================================================
+    function renderCharacterGrid() {
+        const grid = document.getElementById('character-grid');
+        grid.innerHTML = '';
+        Object.values(CHARACTERS).forEach(ch => {
+            const active = ch.id === State.characterId;
+            const card = document.createElement('button');
+            card.className = `text-left p-3 rounded-2xl border transition cursor-pointer ${
+                active
+                    ? 'bg-amber-500/20 border-amber-400 text-white shadow-lg'
+                    : 'bg-slate-800/75 border-slate-700 text-slate-200 hover:border-slate-500'
+            }`;
+            card.innerHTML = `
+                <div class="flex items-center justify-between">
+                    <span class="font-extrabold text-sm">${ch.badge}</span>
+                    ${active ? '<span class="text-[10px] bg-amber-400 text-slate-950 font-extrabold px-2 py-0.5 rounded-full">AKTIV</span>' : ''}
+                </div>
+                <div class="text-[11px] text-slate-400 mt-0.5">${ch.role}</div>
+                <div class="text-xs font-bold text-emerald-300 mt-1.5">✨ ${ch.bonusText}</div>
+            `;
+            card.addEventListener('click', () => switchPlayerCharacter(ch.id));
+            grid.appendChild(card);
+        });
+    }
+
+    function renderLexiconGrid() {
+        const grid = document.getElementById('lexicon-grid');
+        grid.innerHTML = '';
+        SQUISHY_CATALOG.forEach(item => {
+            const count = State.inventoryCounts[item.id] || 0;
+            const unlocked = count > 0;
+            const card = document.createElement('div');
+            card.className = `p-3 rounded-2xl border ${
+                unlocked ? 'bg-slate-800/90 border-slate-600' : 'bg-slate-900/60 border-slate-800 opacity-60'
+            }`;
+            card.innerHTML = `
+                <div class="flex items-center justify-between mb-1">
+                    <span class="w-4 h-4 rounded-full inline-block border border-white/60" style="background:${item.color}"></span>
+                    <span class="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-slate-950 text-amber-300">${item.rarity}</span>
+                </div>
+                <div class="font-extrabold text-sm text-white">${unlocked ? item.name : '??? Unbekannt'}</div>
+                <div class="text-[11px] text-slate-400 mt-0.5">${unlocked ? item.desc : 'Knete weiter Squishies oder gewinne Events!'}</div>
+                <div class="flex items-center justify-between mt-2 text-xs font-bold">
+                    <span class="text-emerald-300">${item.bonus}</span>
+                    <span class="text-sky-300">Besitz: ${count}x</span>
+                </div>
+            `;
+            grid.appendChild(card);
+        });
+    }
+
+    function renderTradeLists() {
+        const list = document.getElementById('trade-my-list');
+        list.innerHTML = '';
+        SQUISHY_CATALOG.forEach(item => {
+            const count = State.inventoryCounts[item.id] || 0;
+            if (count <= 0) return;
+            const btn = document.createElement('button');
+            const sel = State.selectedTradeId === item.id;
+            btn.className = `w-full text-left px-3 py-2 rounded-xl border text-xs flex items-center justify-between cursor-pointer ${
+                sel ? 'bg-amber-500/25 border-amber-400 text-white' : 'bg-slate-900/80 border-slate-700 text-slate-200'
+            }`;
+            btn.innerHTML = `<span class="font-bold">${item.name} (${count}x)</span><span class="text-emerald-300 font-extrabold">${item.bonus}</span>`;
+            btn.addEventListener('click', () => {
+                State.selectedTradeId = item.id;
+                renderTradeLists();
+                updateTradeLabels();
+            });
+            list.appendChild(btn);
+        });
+        updateTradeLabels();
+    }
+
+    function updateTradeLabels() {
+        const myItem = SQUISHY_CATALOG.find(i => i.id === State.selectedTradeId);
+        const frItem = SQUISHY_CATALOG.find(i => i.id === State.friendTradeId);
+        document.getElementById('trade-my-offer-label').textContent = myItem ? `${myItem.name} (${myItem.rarity})` : 'Nichts ausgewählt';
+        document.getElementById('trade-friend-offer-label').textContent = frItem ? `${frItem.name} (${frItem.rarity})` : 'Kein offenes Angebot';
+    }
+
+    // =========================================================================
+    // 11. MULTIPLAYER (PEERJS + URL ?join= + DEMO-BOT + DUELL + GEWINNSPIEL)
+    // =========================================================================
+    let peer = null;
+    let conn = null;
+
+    function setMultiplayerConnectedUI(connected, label) {
+        State.friendConnected = connected;
+        friendMesh.visible = connected || State.botActive;
+        document.getElementById('mp-status-dot').className = `w-2.5 h-2.5 rounded-full inline-block ${
+            connected || State.botActive ? 'bg-emerald-400' : 'bg-amber-400'
+        }`;
+        document.getElementById('mp-connection-status').textContent = label;
+    }
+
+    function sendMultiplayerPacket(obj) {
+        try {
+            if (conn && conn.open) conn.send(obj);
+        } catch (_) {}
+    }
+
+    function attachConnEvents(c) {
+        conn = c;
+        conn.on('open', () => {
+            setMultiplayerConnectedUI(true, `Status: Verbunden mit ${conn.peer}`);
+            showToast('🌐 Freund ist der Pangaea-Welt beigetreten!');
+            sendMultiplayerPacket({ type: 'char', charId: State.characterId });
+        });
+        conn.on('data', (data) => {
+            if (!data || typeof data !== 'object') return;
+            if (data.type === 'sync') {
+                friendTargetPos.set(Number(data.x) || State.friendPlotX, Number(data.y) || 0.4, Number(data.z) || 14);
+                friendTargetRotY = Number(data.ry) || Math.PI;
+                if (data.sq) friendSquishAnim = 0.2;
+                if (State.duel.active) {
+                    if (State.duel.mode === 'cash' && typeof data.earned === 'number') {
+                        State.duel.friendScore = Math.max(0, Math.round(data.earned));
+                    } else if (State.duel.mode === 'squish' && typeof data.duelSq === 'number') {
+                        State.duel.friendScore = Math.max(0, Math.round(data.duelSq));
+                    }
+                    updateDuelHUD();
+                }
+            } else if (data.type === 'char' && data.charId) {
+                setFriendCharacter(data.charId);
+            } else if (data.type === 'duel_req') {
+                State.duel.mode = data.mode === 'squish' ? 'squish' : 'cash';
+                document.getElementById('duel-request-desc').textContent =
+                    State.duel.mode === 'squish' ? '25-Squish-Rennen' : '90s Geld-Sprint';
+                document.getElementById('duel-request-pill').classList.remove('hidden');
+            } else if (data.type === 'duel_start') {
+                beginDuel(data.mode || 'cash');
+            } else if (data.type === 'trade_offer' && data.itemId) {
+                State.friendTradeId = data.itemId;
+                updateTradeLabels();
+                showToast('🔄 Neuer Squishy-Tauschvorschlag vom Freund!');
+            } else if (data.type === 'trade_accept') {
+                finalizeTrade(true);
+            } else if (data.type === 'trade_decline') {
+                State.friendTradeId = null;
+                updateTradeLabels();
+                showToast('❌ Tausch-Angebot abgelehnt.');
+            }
+        });
+        conn.on('close', () => {
+            setMultiplayerConnectedUI(false, 'Status: Verbindung getrennt');
+        });
+    }
+
+    function initPeerSystem() {
+        const codeField = document.getElementById('input-my-code');
+        const joinInput = document.getElementById('input-join-code');
+
+        // Prüfe ?join=DINO-XXXX URL-Parameter
+        let autoJoinTarget = '';
+        try {
+            const params = new URLSearchParams(window.location.search);
+            const j = params.get('join');
+            if (j) {
+                autoJoinTarget = j.trim().toUpperCase();
+                joinInput.value = autoJoinTarget;
+            }
+        } catch (_) {}
+
+        if (typeof Peer === 'undefined') {
+            codeField.value = 'OFFLINE-MODUS';
+            setMultiplayerConnectedUI(false, 'Status: PeerJS nicht geladen – Demo-Freund verfügbar');
+            return;
+        }
+
+        try {
+            const roomCode = 'DINO-' + Math.floor(1000 + Math.random() * 9000);
+            peer = new Peer(roomCode);
+            peer.on('open', (id) => {
+                codeField.value = id;
+                setMultiplayerConnectedUI(false, `Status: Raum ${id} bereit`);
+                if (autoJoinTarget && autoJoinTarget !== id) {
+                    connectToFriendCode(autoJoinTarget);
+                }
+            });
+            peer.on('connection', (incoming) => {
+                attachConnEvents(incoming);
+            });
+            peer.on('error', () => {
+                if (codeField.value === 'DINO-...') codeField.value = 'LOKAL-MODUS';
+                setMultiplayerConnectedUI(false, 'Status: Lokaler Modus (Demo-Freund jederzeit nutzbar)');
+            });
+        } catch (_) {
+            codeField.value = 'LOKAL-MODUS';
+        }
+    }
+
+    function connectToFriendCode(rawCode) {
+        const target = (rawCode || '').trim().toUpperCase();
+        if (!target) return;
+        if (!peer) {
+            showToast('ℹ️ PeerJS offline – nutze den Demo-Freund im Multiplayer-Menü!');
+            return;
+        }
+        try {
+            setMultiplayerConnectedUI(false, `Status: Verbinde mit ${target}...`);
+            const outgoing = peer.connect(target, { reliable: true });
+            attachConnEvents(outgoing);
+        } catch (_) {
+            setMultiplayerConnectedUI(false, 'Status: Verbindung fehlgeschlagen');
+        }
+    }
+
+    // Duell-Logik
+    function beginDuel(mode) {
+        State.duel.active = true;
+        State.duel.mode = mode;
+        State.duel.startCash = State.totalEarned;
+        State.duel.mySquishes = 0;
+        State.duel.friendScore = 0;
+        State.duel.target = mode === 'squish' ? 25 : 600;
+        State.duel.timeLeft = 90;
+
+        document.getElementById('duel-request-pill').classList.add('hidden');
+        document.getElementById('modal-multiplayer').classList.add('hidden');
+        document.getElementById('active-duel-pill').classList.remove('hidden');
+        updateDuelHUD();
+        showToast(mode === 'squish' ? '⚔️ Duell: Wer knetet zuerst 25 Squishies?' : '⚔️ Duell: 90s Geld-Sprint gestartet!');
+    }
+
+    function updateDuelHUD() {
+        const myVal = State.duel.mode === 'squish'
+            ? State.duel.mySquishes
+            : Math.max(0, Math.round(State.totalEarned - State.duel.startCash));
+        document.getElementById('duel-my-val').textContent = State.duel.mode === 'squish' ? `${myVal}/25` : `$${myVal}`;
+        document.getElementById('duel-friend-val').textContent = State.duel.mode === 'squish'
+            ? `${State.duel.friendScore}/25`
+            : `$${State.duel.friendScore}`;
+        const m = Math.floor(State.duel.timeLeft / 60);
+        const s = Math.floor(State.duel.timeLeft % 60);
+        document.getElementById('duel-timer-val').textContent = `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+    }
+
+    function checkDuelProgress() {
+        if (!State.duel.active) return;
+        const myVal = State.duel.mode === 'squish'
+            ? State.duel.mySquishes
+            : (State.totalEarned - State.duel.startCash);
+        updateDuelHUD();
+        if (myVal >= State.duel.target) {
+            endDuel(true);
+        }
+    }
+
+    function endDuel(won) {
+        State.duel.active = false;
+        document.getElementById('active-duel-pill').classList.add('hidden');
+        if (won) {
+            State.inventoryCounts['duel_trophy'] = (State.inventoryCounts['duel_trophy'] || 0) + 1;
+            State.raffleTickets += 2;
+            document.getElementById('modal-raffle-tickets').textContent = State.raffleTickets;
+            addCash(250, true);
+            SFX.buy();
+            showToast('🏆 DUELL GEWONNEN! +$250 & Champion-Trophäe erhalten!');
+        } else {
+            showToast('⚔️ Duell beendet! Versuch es gleich nochmal.');
+        }
+    }
+
+    // 5-Minuten Live-Gewinnspiel Timer
+    let raffleSeconds = 300;
+    setInterval(() => {
+        raffleSeconds -= 1;
+        if (raffleSeconds <= 0) {
+            raffleSeconds = 300;
+            const charSpec = CHARACTERS[State.characterId];
+            const winChance = Math.min(0.95, 0.35 + State.raffleTickets * 0.1 + charSpec.raffleLuck);
+            if (State.raffleEntered || Math.random() < winChance) {
+                State.inventoryCounts['gold_mega'] = (State.inventoryCounts['gold_mega'] || 0) + 1;
+                updateAllHUD();
+                SFX.buy();
+                showToast('🎰 5-MINUTEN GEWINNSPIEL GEWONNEN! Gold-Megalosaurus erhalten!');
+            } else {
+                showToast('🎰 Gewinnspiel-Runde beendet – neuer 5-Min-Timer läuft!');
+            }
+            State.raffleEntered = false;
+        }
+        const m = Math.floor(raffleSeconds / 60);
+        const s = raffleSeconds % 60;
+        const str = `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+        document.getElementById('hud-raffle-clock').textContent = str;
+        document.getElementById('modal-raffle-clock').textContent = str;
+    }, 1000);
+
+    // Trading abschließen
+    function finalizeTrade(fromRemote = false) {
+        const myId = State.selectedTradeId;
+        if (!myId || (State.inventoryCounts[myId] || 0) <= 0) {
+            showToast('⚠️ Wähle zuerst einen eigenen Squishy aus!');
+            return;
+        }
+        const friendId = State.friendTradeId || 'burger';
+        State.inventoryCounts[myId] -= 1;
+        State.inventoryCounts[friendId] = (State.inventoryCounts[friendId] || 0) + 1;
+        State.selectedTradeId = null;
+        State.friendTradeId = null;
+
+        if (!fromRemote) {
+            sendMultiplayerPacket({ type: 'trade_accept' });
+        }
+        SFX.buy();
+        renderTradeLists();
+        updateAllHUD();
+        showToast('🔄 Squishy-Trade erfolgreich abgeschlossen!');
+    }
+
+    // =========================================================================
+    // 12. EVENT-LISTENER FÜR STEUERUNG, KAMERA & MODALS
+    // =========================================================================
+    window.addEventListener('keydown', (e) => {
+        const tag = document.activeElement && document.activeElement.tagName;
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+
+        const k = e.key.toUpperCase();
+        Input.keys[k] = true;
+
+        if (e.code === 'Space') {
+            e.preventDefault();
+            triggerJump();
+            return;
+        }
+        const navKeys = ['W', 'A', 'S', 'D', 'ARROWUP', 'ARROWDOWN', 'ARROWLEFT', 'ARROWRIGHT', 'SHIFT', 'ESCAPE'];
+        if (!navKeys.includes(k) && !e.repeat && k.length === 1) {
+            triggerSquishAction(k);
+        }
+    });
+
+    window.addEventListener('keyup', (e) => {
+        Input.keys[e.key.toUpperCase()] = false;
+    });
+
+    // Kamera-Orbit per Mausziehen oder Touch-Swipe
+    renderer.domElement.addEventListener('pointerdown', (e) => {
+        Input.draggingCam = true;
+        Input.lastX = e.clientX;
+        Input.lastY = e.clientY;
+    });
+    window.addEventListener('pointermove', (e) => {
+        if (!Input.draggingCam) return;
+        const dx = e.clientX - Input.lastX;
+        const dy = e.clientY - Input.lastY;
+        Input.lastX = e.clientX;
+        Input.lastY = e.clientY;
+        Input.camYaw -= dx * 0.0065;
+        Input.camPitch = Math.max(0.14, Math.min(1.12, Input.camPitch + dy * 0.005));
+    });
+    window.addEventListener('pointerup', () => {
+        Input.draggingCam = false;
+    });
+
+    // Aktions-Buttons
+    document.getElementById('btn-action-squish').addEventListener('click', () => triggerSquishAction(State.targetKey));
+    document.getElementById('btn-touch-squish').addEventListener('click', () => triggerSquishAction(State.targetKey));
+    document.getElementById('btn-touch-jump').addEventListener('click', () => triggerJump());
+
+    // PC / Mobil-Steuerungsmodus umschalten
+    function applyControlMode(mobile) {
+        State.isMobileMode = mobile;
+        const touchLayer = document.getElementById('mobile-touch-layer');
+        const btnPc = document.getElementById('btn-set-pc');
+        const btnMob = document.getElementById('btn-set-mobile');
+
+        if (mobile) {
+            touchLayer.classList.remove('hidden');
+            btnMob.className = 'btn-tactile flex-1 py-2 px-3 rounded-xl font-bold text-xs border cursor-pointer bg-sky-500 text-slate-950 border-white';
+            btnPc.className = 'btn-tactile flex-1 py-2 px-3 rounded-xl font-bold text-xs border cursor-pointer bg-slate-700 text-slate-200 border-slate-600';
+        } else {
+            touchLayer.classList.add('hidden');
+            btnPc.className = 'btn-tactile flex-1 py-2 px-3 rounded-xl font-bold text-xs border cursor-pointer bg-sky-500 text-slate-950 border-white';
+            btnMob.className = 'btn-tactile flex-1 py-2 px-3 rounded-xl font-bold text-xs border cursor-pointer bg-slate-700 text-slate-200 border-slate-600';
+        }
+    }
+
+    document.getElementById('btn-set-pc').addEventListener('click', () => applyControlMode(false));
+    document.getElementById('btn-set-mobile').addEventListener('click', () => applyControlMode(true));
+
+    if (window.matchMedia && window.matchMedia('(max-width: 768px)').matches && 'ontouchstart' in window) {
+        applyControlMode(true);
+    }
+
+    // Virtueller 360°-Joystick
+    const joyBase = document.getElementById('joystick-base');
+    const joyThumb = document.getElementById('joystick-thumb');
+    let joyPointerId = null;
+    const joyRadius = 40;
+
+    function handleJoystickMove(cx, cy) {
+        const rect = joyBase.getBoundingClientRect();
+        let dx = cx - (rect.left + rect.width / 2);
+        let dy = cy - (rect.top + rect.height / 2);
+        const d = Math.hypot(dx, dy);
+        if (d > joyRadius) {
+            dx = (dx / d) * joyRadius;
+            dy = (dy / d) * joyRadius;
+        }
+        joyThumb.style.transform = `translate(calc(-50% + ${dx}px), calc(-50% + ${dy}px))`;
+        Input.joyX = dx / joyRadius;
+        Input.joyY = dy / joyRadius;
+    }
+
+    function resetJoystick() {
+        joyPointerId = null;
+        Input.joyX = 0;
+        Input.joyY = 0;
+        joyThumb.style.transform = 'translate(-50%, -50%)';
+    }
+
+    joyBase.addEventListener('touchstart', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const t = e.changedTouches[0];
+        joyPointerId = t.identifier;
+        handleJoystickMove(t.clientX, t.clientY);
+    }, { passive: false });
+
+    joyBase.addEventListener('touchmove', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        for (let i = 0; i < e.changedTouches.length; i++) {
+            const t = e.changedTouches[i];
+            if (t.identifier === joyPointerId) {
+                handleJoystickMove(t.clientX, t.clientY);
+                break;
+            }
+        }
+    }, { passive: false });
+
+    joyBase.addEventListener('touchend', (e) => {
+        e.stopPropagation();
+        resetJoystick();
+    });
+    joyBase.addEventListener('touchcancel', resetJoystick);
+
+    // Modals öffnen & schließen
+    document.getElementById('btn-open-menu').addEventListener('click', () => {
+        renderCharacterGrid();
+        document.getElementById('modal-menu').classList.remove('hidden');
+    });
+    document.getElementById('btn-close-menu').addEventListener('click', () => document.getElementById('modal-menu').classList.add('hidden'));
+    document.getElementById('btn-resume-game').addEventListener('click', () => document.getElementById('modal-menu').classList.add('hidden'));
+
+    document.getElementById('btn-open-multiplayer').addEventListener('click', () => {
+        renderTradeLists();
+        document.getElementById('modal-multiplayer').classList.remove('hidden');
+    });
+    document.getElementById('btn-close-multiplayer').addEventListener('click', () => document.getElementById('modal-multiplayer').classList.add('hidden'));
+
+    document.getElementById('btn-open-lexicon').addEventListener('click', () => {
+        renderLexiconGrid();
+        document.getElementById('modal-lexicon').classList.remove('hidden');
+    });
+    document.getElementById('btn-close-lexicon').addEventListener('click', () => document.getElementById('modal-lexicon').classList.add('hidden'));
+
+    // Grafikqualität, Sound & Kamera-Reset im Menü
+    document.getElementById('select-gfx-quality').addEventListener('change', (e) => {
+        const val = e.target.value;
+        if (val === 'high') {
+            renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+            renderer.shadowMap.enabled = true;
+            sunLight.castShadow = true;
+        } else if (val === 'medium') {
+            renderer.setPixelRatio(1.25);
+            renderer.shadowMap.enabled = true;
+            sunLight.castShadow = true;
+        } else {
+            renderer.setPixelRatio(1);
+            sunLight.castShadow = false;
+        }
+        showToast(`🎨 Grafikqualität: ${val.toUpperCase()}`);
+    });
+
+    document.getElementById('btn-toggle-sound').addEventListener('click', (e) => {
+        State.soundEnabled = !State.soundEnabled;
+        e.target.textContent = State.soundEnabled ? '🔊 An' : '🔇 Aus';
+    });
+
+    document.getElementById('btn-reset-cam').addEventListener('click', () => {
+        Input.camYaw = 0;
+        Input.camPitch = 0.44;
+        showToast('🎯 Kamera zentriert');
+    });
+
+    // Multiplayer Tabs & Aktionen
+    document.querySelectorAll('.mp-tab-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+            const tab = btn.dataset.mpTab;
+            document.querySelectorAll('.mp-tab-btn').forEach(b => {
+                b.className = b === btn
+                    ? 'mp-tab-btn bg-sky-500 text-slate-950 px-3 py-1.5 rounded-xl cursor-pointer'
+                    : 'mp-tab-btn bg-slate-800 text-slate-300 px-3 py-1.5 rounded-xl cursor-pointer';
+            });
+            ['connect', 'duel', 'trade'].forEach(t => {
+                document.getElementById(`mp-tab-${t}`).classList.toggle('hidden', t !== tab);
+            });
+            if (tab === 'trade') renderTradeLists();
+        });
+    });
+
+    document.getElementById('btn-copy-code').addEventListener('click', () => {
+        const val = document.getElementById('input-my-code').value;
+        try { navigator.clipboard?.writeText(val).catch(() => {}); } catch (_) {}
+        showToast(`📋 Raum-Code ${val} kopiert!`);
+    });
+
+    document.getElementById('btn-copy-link').addEventListener('click', () => {
+        const code = document.getElementById('input-my-code').value;
+        const url = `${window.location.origin}${window.location.pathname}?join=${encodeURIComponent(code)}`;
+        try { navigator.clipboard?.writeText(url).catch(() => {}); } catch (_) {}
+        showToast('🔗 Einladungs-Link kopiert!');
+    });
+
+    document.getElementById('btn-join-room').addEventListener('click', () => {
+        connectToFriendCode(document.getElementById('input-join-code').value);
+    });
+
+    document.getElementById('btn-toggle-bot').addEventListener('click', (e) => {
+        State.botActive = !State.botActive;
+        friendMesh.visible = State.botActive || State.friendConnected;
+        e.target.textContent = State.botActive ? 'Demo-Freund stoppen' : 'Demo-Freund starten';
+        setMultiplayerConnectedUI(State.friendConnected, State.botActive ? 'Status: Demo-Freund aktiv (Rechts)' : 'Status: Bereit');
+        if (State.botActive) showToast('🤖 Robbie (Demo-Freund) ist auf der rechten Fläche aktiv!');
+    });
+
+    document.getElementById('btn-enter-raffle').addEventListener('click', () => {
+        State.raffleEntered = true;
+        State.raffleTickets += 1;
+        document.getElementById('modal-raffle-tickets').textContent = State.raffleTickets;
+        showToast('🎟️ Erfolgreich fürs 5-Minuten-Gewinnspiel eingetragen!');
+    });
+
+    document.getElementById('btn-start-duel-cash').addEventListener('click', () => {
+        if (conn && conn.open) {
+            sendMultiplayerPacket({ type: 'duel_req', mode: 'cash' });
+            showToast('🔥 Duell-Anfrage (90s Geld-Sprint) gesendet!');
+        } else {
+            beginDuel('cash');
+        }
+    });
+
+    document.getElementById('btn-start-duel-squish').addEventListener('click', () => {
+        if (conn && conn.open) {
+            sendMultiplayerPacket({ type: 'duel_req', mode: 'squish' });
+            showToast('🔥 Duell-Anfrage (25-Squish-Rennen) gesendet!');
+        } else {
+            beginDuel('squish');
+        }
+    });
+
+    document.getElementById('btn-accept-duel').addEventListener('click', () => {
+        sendMultiplayerPacket({ type: 'duel_start', mode: State.duel.mode });
+        beginDuel(State.duel.mode);
+    });
+
+    document.getElementById('btn-decline-duel').addEventListener('click', () => {
+        document.getElementById('duel-request-pill').classList.add('hidden');
+    });
+
+    document.getElementById('btn-send-trade').addEventListener('click', () => {
+        if (!State.selectedTradeId) {
+            showToast('⚠️ Wähle zuerst einen Squishy aus!');
+            return;
+        }
+        if (conn && conn.open) {
+            sendMultiplayerPacket({ type: 'trade_offer', itemId: State.selectedTradeId });
+            showToast('📤 Tausch-Angebot an Freund gesendet!');
+        } else {
+            State.friendTradeId = 'unicorn';
+            updateTradeLabels();
+            showToast('🤝 Demo-Freund bietet dir einen Regenbogen-Einhorn Squishy!');
+        }
+    });
+
+    document.getElementById('btn-confirm-trade').addEventListener('click', () => finalizeTrade(false));
+    document.getElementById('btn-cancel-trade').addEventListener('click', () => {
+        State.friendTradeId = null;
+        sendMultiplayerPacket({ type: 'trade_decline' });
+        updateTradeLabels();
+        showToast('❌ Tausch abgelehnt.');
+    });
+
+    // =========================================================================
+    // 13. 3D-LABEL-PROJEKTION & HAUPT-ANIMATIONSSCHLEIFE (60 FPS)
+    // =========================================================================
+    function projectLabel(el, pos3) {
+        const p = pos3.clone().project(camera);
+        if (p.z > 1) {
+            el.style.opacity = '0';
+            return;
+        }
+        el.style.opacity = '1';
+        el.style.left = `${(p.x * 0.5 + 0.5) * window.innerWidth}px`;
+        el.style.top = `${(-p.y * 0.5 + 0.5) * window.innerHeight}px`;
+    }
+
+    function updateWorldPadsUI() {
+        stageButtons.forEach(btn => {
+            if (!btn.visible || btn.unlocked) {
+                btn.labelEl.style.display = 'none';
+                return;
+            }
+            btn.labelEl.style.display = 'block';
+            projectLabel(btn.labelEl, new THREE.Vector3(State.myPlotX + btn.x, 1.85, btn.z));
+        });
+
+        projectLabel(collectorLabel, new THREE.Vector3(State.myPlotX - 8.5, 2.2, 11));
+        document.getElementById('world-collector-val').textContent = State.autoCollect
+            ? 'AUTO ✅'
+            : `$${Math.floor(State.collectedPool).toLocaleString('de-DE')}`;
+
+        projectLabel(giantSquishLabel, new THREE.Vector3(State.myPlotX + 9.5, 5.7, 3));
+    }
+
+    // Smooth-Bewegungsvektor für butterweiche Beschleunigung & Abbremsung
+    const smoothVel = new THREE.Vector2(0, 0);
+    let lastFrame = performance.now();
+    let passiveAcc = 0;
+    let mpSyncAcc = 0;
+
+    function shortestAngleLerp(current, target, alpha) {
+        let diff = ((target - current + Math.PI) % (Math.PI * 2)) - Math.PI;
+        if (diff < -Math.PI) diff += Math.PI * 2;
+        return current + diff * alpha;
+    }
+
+    function loop(now) {
+        requestAnimationFrame(loop);
+        const dt = Math.min(0.05, (now - lastFrame) / 1000);
+        lastFrame = now;
+
+        const charSpec = CHARACTERS[State.characterId];
+        const prestigeMult = 1 + State.prestigeStars;
+
+        // Passives Einkommen pro Sekunde
+        if (State.incomePerSec > 0) {
+            passiveAcc += State.incomePerSec * charSpec.passiveMult * prestigeMult * dt;
+            if (passiveAcc >= 1) {
+                const whole = Math.floor(passiveAcc);
+                passiveAcc -= whole;
+                State.collectedPool += whole;
+            }
+        }
+
+        // Combo-Abbau
+        if (State.comboMeter > 0) {
+            State.comboMeter = Math.max(0, State.comboMeter - dt * 15);
+            if (State.comboMeter === 0 && State.comboMult !== 1) {
+                State.comboMult = 1;
+            }
+            updateAllHUD();
+        }
+
+        // Duell-Countdown & Demo-Bot-Fortschritt
+        if (State.duel.active) {
+            State.duel.timeLeft -= dt;
+            if (State.botActive && Math.random() < dt * 1.4) {
+                State.duel.friendScore += State.duel.mode === 'squish' ? 1 : Math.round(14 + Math.random() * 18);
+            }
+            if (State.duel.timeLeft <= 0) {
+                const myVal = State.duel.mode === 'squish'
+                    ? State.duel.mySquishes
+                    : (State.totalEarned - State.duel.startCash);
+                endDuel(myVal >= State.duel.friendScore);
+            } else if (State.duel.friendScore >= State.duel.target) {
+                endDuel(false);
+            } else {
+                updateDuelHUD();
+            }
+        }
+
+        // Smooth Input & Charakterbewegung
+        let inX = Input.joyX;
+        let inZ = Input.joyY;
+        if (Input.keys['A'] || Input.keys['ARROWLEFT']) inX -= 1;
+        if (Input.keys['D'] || Input.keys['ARROWRIGHT']) inX += 1;
+        if (Input.keys['W'] || Input.keys['ARROWUP']) inZ -= 1;
+        if (Input.keys['S'] || Input.keys['ARROWDOWN']) inZ += 1;
+        const mag = Math.hypot(inX, inZ);
+        if (mag > 1) {
+            inX /= mag;
+            inZ /= mag;
+        }
+
+        const sinY = Math.sin(Input.camYaw);
+        const cosY = Math.cos(Input.camYaw);
+        const targetVx = (inX * cosY + inZ * sinY) * 13.0 * charSpec.speedMult;
+        const targetVz = (-inX * sinY + inZ * cosY) * 13.0 * charSpec.speedMult;
+
+        const accel = mag > 0.05 ? 14.0 : 11.0;
+        smoothVel.x += (targetVx - smoothVel.x) * Math.min(1, accel * dt);
+        smoothVel.y += (targetVz - smoothVel.y) * Math.min(1, accel * dt);
+
+        playerMesh.position.x = Math.max(-46, Math.min(46, playerMesh.position.x + smoothVel.x * dt));
+        playerMesh.position.z = Math.max(-26, Math.min(26, playerMesh.position.z + smoothVel.y * dt));
+
+        // Schwerkraft & Sprung
+        if (!isGrounded) {
+            playerVelY -= 32 * dt;
+            playerMesh.position.y += playerVelY * dt;
+            if (playerMesh.position.y <= 0.4) {
+                playerMesh.position.y = 0.4;
+                playerVelY = 0;
+                isGrounded = true;
+            }
+        }
+
+        // Gliedmaßen- & Schwanz-Animationen
+        const speedNorm = Math.hypot(smoothVel.x, smoothVel.y);
+        const { headGroup, tailGroup, armL, armR, legL, legR, panMesh } = playerMesh.userData;
+        if (speedNorm > 0.45) {
+            const desiredRot = Math.atan2(smoothVel.x, smoothVel.y);
+            playerMesh.rotation.y = shortestAngleLerp(playerMesh.rotation.y, desiredRot, Math.min(1, 14 * dt));
+            walkPhase += dt * (8 + speedNorm * 0.45);
+            legL.rotation.x = Math.sin(walkPhase) * 0.65;
+            legR.rotation.x = -Math.sin(walkPhase) * 0.65;
+            armL.rotation.x = -Math.sin(walkPhase) * 0.52;
+            armR.rotation.x = Math.sin(walkPhase) * 0.52;
+            tailGroup.rotation.y = Math.sin(walkPhase * 0.7) * 0.25;
+        } else {
+            legL.rotation.x *= 0.82;
+            legR.rotation.x *= 0.82;
+            armL.rotation.x *= 0.82;
+            armR.rotation.x *= 0.82;
+            tailGroup.rotation.y = Math.sin(now * 0.0025) * 0.14;
+        }
+
+        // Squish- & Bratpfannen-Schlag-Animation
+        if (squishAnim > 0) {
+            squishAnim -= dt;
+            const pulse = 1 + Math.sin((1 - squishAnim / 0.22) * Math.PI) * 0.22;
+            playerMesh.scale.set(pulse, 2 - pulse, pulse);
+            myFactory.giantSquishy.scale.set(pulse * 1.12, 2 - pulse * 0.92, pulse * 1.12);
+            headGroup.rotation.x = 0.15;
+            if (panMesh) armR.rotation.x = -1.7;
+        } else {
+            playerMesh.scale.lerp(new THREE.Vector3(1, 1, 1), 0.24);
+            myFactory.giantSquishy.scale.lerp(new THREE.Vector3(1, 1, 1), 0.2);
+            headGroup.rotation.x *= 0.85;
+        }
+
+        // Baby-Sinclair-Assistent & WESAYSO-Monolith animieren
+        if (babyHelperMesh) {
+            babyHelperMesh.position.x = State.myPlotX + 5.6 + Math.sin(now * 0.003) * 1.4;
+            babyHelperMesh.position.y = 0.4 + Math.abs(Math.sin(now * 0.007)) * 0.55;
+            babyHelperMesh.userData.armR.rotation.x = -0.8 + Math.sin(now * 0.014) * 0.9;
+        }
+        if (rainbowRingMesh) {
+            rainbowRingMesh.rotation.z = now * 0.0016;
+        }
+        if (wesaysoMonolith) {
+            wesaysoMonolith.rotation.y = now * 0.0012;
+            wesaysoMonolith.position.y = 10.5 + Math.sin(now * 0.0025) * 0.45;
+        }
+
+        // Freund oder Demo-Freund bewegen
+        if (State.botActive && !State.friendConnected) {
+            friendTargetPos.set(
+                State.friendPlotX + Math.sin(now * 0.0012) * 6.5,
+                0.4 + Math.abs(Math.sin(now * 0.004)) * 0.2,
+                6 + Math.cos(now * 0.0015) * 6
+            );
+            friendTargetRotY = Math.atan2(Math.cos(now * 0.0012), -Math.sin(now * 0.0015));
+        }
+        if (friendMesh.visible) {
+            friendMesh.position.lerp(friendTargetPos, 0.2);
+            friendMesh.rotation.y = shortestAngleLerp(friendMesh.rotation.y, friendTargetRotY, 0.2);
+            if (friendSquishAnim > 0) {
+                friendSquishAnim -= dt;
+                friendFactory.giantSquishy.scale.set(1.2, 0.8, 1.2);
+            } else {
+                friendFactory.giantSquishy.scale.lerp(new THREE.Vector3(1, 1, 1), 0.2);
+            }
+        }
+
+        // Upgrade-Bodenplatten prüfen
+        stageButtons.forEach(btn => {
+            if (!btn.visible || btn.unlocked) return;
+            const d = Math.hypot(playerMesh.position.x - (State.myPlotX + btn.x), playerMesh.position.z - btn.z);
+            if (d < 2.35 && playerMesh.position.y < 2.2) {
+                tryBuyStage(btn);
+            }
+        });
+
+        // Sammler-Pad prüfen
+        const dCol = Math.hypot(playerMesh.position.x - (State.myPlotX - 8.5), playerMesh.position.z - 11);
+        if ((dCol < 2.9 || State.autoCollect) && State.collectedPool >= 1) {
+            const payout = Math.floor(State.collectedPool);
+            State.collectedPool = 0;
+            addCash(payout, true);
+            SFX.cash();
+        }
+
+        // Förderband-Squishies bewegen
+        conveyorTex.offset.y -= State.conveyorSpeed * dt * 0.22;
+        beltSpawnTimer += dt;
+        const interval = State.dropperCount > 1 ? 0.9 : 1.45;
+        if (beltSpawnTimer >= interval) {
+            beltSpawnTimer = 0;
+            spawnBeltSquishy(false);
+            if (State.secondLineActive) spawnBeltSquishy(true);
+        }
+
+        for (let i = beltSquishies.length - 1; i >= 0; i--) {
+            const sq = beltSquishies[i];
+            sq.mesh.position.z += State.conveyorSpeed * dt;
+            sq.mesh.position.y = 1.32 + Math.abs(Math.sin(now * 0.006 + sq.wobble)) * 0.12;
+            sq.mesh.rotation.y += 2.1 * dt;
+            if (sq.mesh.position.z >= 10.5) {
+                State.collectedPool += sq.val;
+                worldGroup.remove(sq.mesh);
+                beltSquishies.splice(i, 1);
+            }
+        }
+
+        // Weiche Verfolgerkamera
+        const camDist = 18.5;
+        const ox = Math.sin(Input.camYaw) * Math.cos(Input.camPitch) * camDist;
+        const oy = Math.max(4.5, Math.sin(Input.camPitch) * camDist);
+        const oz = Math.cos(Input.camYaw) * Math.cos(Input.camPitch) * camDist;
+        camera.position.lerp(
+            new THREE.Vector3(playerMesh.position.x + ox, playerMesh.position.y + oy, playerMesh.position.z + oz),
+            0.14
+        );
+        camera.lookAt(playerMesh.position.x, playerMesh.position.y + 2.3, playerMesh.position.z - 1.2);
+
+        updateWorldPadsUI();
+
+        // Multiplayer-Heartbeat alle 100ms
+        mpSyncAcc += dt;
+        if (mpSyncAcc >= 0.1) {
+            mpSyncAcc = 0;
+            sendMultiplayerPacket({
+                type: 'sync',
+                x: playerMesh.position.x,
+                y: playerMesh.position.y,
+                z: playerMesh.position.z,
+                ry: playerMesh.rotation.y,
+                sq: squishAnim > 0,
+                earned: State.totalEarned - State.duel.startCash,
+                duelSq: State.duel.mySquishes
+            });
+        }
+
+        renderer.render(scene, camera);
+    }
+
+    window.addEventListener('resize', () => {
+        camera.aspect = window.innerWidth / window.innerHeight;
+        camera.updateProjectionMatrix();
+        renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    // Initialisierung starten
+    renderCharacterGrid();
+    updateAllHUD();
+    initPeerSystem();
+    requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>
